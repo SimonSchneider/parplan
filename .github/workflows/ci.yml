@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: make check
+      - run: make test
+
+  e2e:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [e2e, e2e-worker]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: make ${{ matrix.target }}
+      - name: Show the pages of failed tests
+        if: failure()
+        run: find test-results -name error-context.md -exec cat {} +
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-results-${{ matrix.target }}
+          path: test-results
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make image
+      - name: Start it and wait until it reports healthy
+        run: |
+          docker run -d --name parplan \
+            -e PARPLAN_URL=https://plan.example.com \
+            -e PARPLAN_OIDC_ISSUER=https://id.example.com \
+            -e PARPLAN_OIDC_CLIENT_ID=parplan \
+            parplan
+          for _ in $(seq 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' parplan)
+            [ "$status" = healthy ] && exit 0
+            sleep 1
+          done
+          docker logs parplan
+          exit 1

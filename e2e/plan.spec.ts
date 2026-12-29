@@ -1,0 +1,120 @@
+import { expect, test } from "@playwright/test";
+import { addPeriod, newPlan, synced } from "./helpers.ts";
+
+test("a plan is made, checked and changed without an account", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /plan/i }).first().click();
+  await newPlan(page);
+  await addPeriod(page, "Kim", "2027-01-04", "2027-08-31");
+  // The next one goes on where that ended, with the other parent.
+  await page.getByRole("button", { name: "Lägg till", exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByLabel("Första dagen")).toHaveValue("2027-09-01");
+  await expect(sheet.getByRole("radio", { name: "Robin" })).toBeChecked();
+  await sheet.getByLabel("Sista dagen").fill("2027-08-01");
+  await sheet.getByRole("button", { name: /^Lägg till/ }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("Sista dagen är före den första.");
+  await sheet.getByLabel("Sista dagen").fill("2028-02-29");
+  await sheet.getByRole("button", { name: /^Lägg till/ }).click();
+  // From January to August, and from September to February.
+  await expect(page.locator(".tiles strong")).toHaveText(["240", "182", "58"]);
+  await expect(page.getByText("Inget bryter mot reglerna")).toBeVisible();
+
+  // Everything is on the device.
+  await synced(page, 6);
+  await page.context().setOffline(true);
+  await page.goto("about:blank");
+  await page.context().setOffline(false);
+  await page.goto("/");
+  await expect(page.locator(".tiles strong")).toHaveText(["240", "182", "58"]);
+
+  await page.getByRole("button", { name: /^Robin med Ada/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ta bort" }).click();
+  await expect(page.locator(".tiles strong")).toHaveText(["240", "0", "240"]);
+  await page.getByRole("button", { name: "Ångra" }).click();
+  await expect(page.locator(".tiles strong")).toHaveText(["240", "182", "58"]);
+});
+
+test("it warns when a plan breaks the rules", async ({ page }) => {
+  await newPlan(page);
+  await addPeriod(page, "Kim", "2027-01-04", "2027-06-30");
+  await addPeriod(page, "Robin", "2027-02-01", "2027-05-31");
+  await expect(page.getByRole("region", { name: "Kontroll mot reglerna" }).getByText(/60/).first()).toBeVisible();
+  await expect(page.getByText("Inget bryter mot reglerna")).toBeHidden();
+  await page.getByRole("link", { name: "Så räknar vi" }).click();
+  await expect(page.getByRole("row", { name: /Mest per dag/ })).toContainText("1 267 kr");
+});
+
+test("days change in the calendar by tapping, by week and by dragging", async ({ page }) => {
+  await newPlan(page);
+  await addPeriod(page, "Kim", "2027-02-01", "2027-02-05", 5);
+  await page.getByRole("link", { name: "Kalender" }).click();
+  await expect(page.getByRole("heading", { name: "2027", exact: true })).toBeVisible();
+  const day = (label: RegExp) => page.getByRole("button", { name: label });
+  await expect(day(/ 1 februari/)).toHaveAccessibleName(/Kim: ledig med Ada/);
+  await day(/ 1 februari/).tap(); // vacation, which takes over
+  await expect(day(/ 1 februari/)).toHaveAccessibleName(/Kim: semester/);
+  await page.getByRole("radio", { name: "Föräldraledig" }).check();
+  await page.getByRole("button", { name: "Vecka 10 i mars" }).click();
+  await expect(day(/ 8 mars/)).toHaveAccessibleName(/Kim: ledig med Ada/);
+  await expect(page.getByRole("row", { name: /Dagar med föräldrapenning/ })).toContainText("11");
+
+  await page.getByRole("radio", { name: "Robin" }).check();
+  await day(/ 5 april/).scrollIntoViewIfNeeded();
+  await day(/ 5 april/).hover();
+  await page.mouse.down();
+  await day(/ 6 april/).hover();
+  await day(/ 7 april/).hover();
+  await page.mouse.up();
+  for (const d of [/ 5 april/, / 6 april/, / 7 april/]) await expect(day(d)).toHaveAccessibleName(/Robin: ledig med Ada/);
+  await expect(day(/ 8 april/)).not.toHaveAccessibleName(/Robin/);
+  await page.getByRole("button", { name: "Återställ enstaka lediga dagar" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Återställ" }).click();
+  await expect(day(/ 5 april/)).not.toHaveAccessibleName(/Robin/);
+  await expect(day(/ 1 februari/)).toHaveAccessibleName(/Kim: semester/);
+});
+
+test("income is after tax once both municipalities are known", async ({ page }) => {
+  await page.context().route("https://skatteverket.entryscape.net/**", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const year = query.get("år") ?? "";
+    if (query.has("tabellnr")) {
+      const results = Array.from({ length: 80 }, (_, i) => ({ år: year, "antal dgr": "30B", tabellnr: query.get("tabellnr"), "inkomst fr.o.m.": `${i * 1000 + 1}`, "inkomst t.o.m.": `${(i + 1) * 1000}`, "kolumn 1": `${i * 200}`, "kolumn 5": `${i * 260}` }));
+      return route.fulfill({ json: { resultCount: 80, offset: 0, limit: 500, results } });
+    }
+    const results = [{ år: year, kommun: "LUND", församling: "LUNDS ÖSTRA STADSFÖRS.", "summa, inkl. kyrkoavgift": "33.50", "summa, exkl. kyrkoavgift": "32.42" }];
+    return route.fulfill({ json: { resultCount: 1, offset: 0, limit: 500, results } });
+  });
+  const tab = (name: string) => page.getByRole("navigation").getByRole("link", { name });
+  await newPlan(page);
+  await addPeriod(page, "Kim", "2027-02-01", "2027-02-28");
+  await tab("Inkomst").click();
+  await expect(page.getByText("Beloppen är före skatt")).toBeVisible();
+  // 28 days at 40 000 × 12 × 0.97 × 0.8 / 365 = 1 020, and Robin's salary.
+  await page.getByRole("button", { name: /^feb/ }).click();
+  await expect(page.getByRole("row", { name: /^Föräldrapenning/ }).first()).toContainText("28 560 kr");
+  await tab("Familj").click();
+  for (const who of ["Kim", "Robin"]) {
+    const card = page.getByRole("region", { name: who, exact: true });
+    await card.getByText(/^Skatt/).click();
+    await card.getByLabel("Kommun").selectOption({ index: 1 });
+    await expect(card.getByText(/Lönen efter skatt/)).toBeVisible();
+  }
+  await tab("Inkomst").click();
+  await expect(page.getByText("Beloppen är före skatt")).toBeHidden();
+  await page.getByRole("button", { name: /^feb/ }).click();
+  // (28 560 → 28) × 260 and (35 000 → 34) × 200.
+  await expect(page.getByRole("row", { name: /^Skatt/ })).toContainText(/7.280 kr.*6.800 kr/);
+});
+
+test("a link from the old planner can be opened", async ({ page }) => {
+  const { default: lz } = await import("lz-string");
+  const old = {
+    children: [{ id: "a", name: "Ada", birthDate: "2027-01-04", usedDays: [{ sjuk: 0, lagsta: 0 }, { sjuk: 0, lagsta: 0 }] }],
+    parents: [{ name: "Kim", salary: 40000, topups: [] }, { name: "Robin", salary: 35000, topups: [] }],
+    rules: [{ id: "r", pi: 0, ci: "a", start: "2027-02-01", end: "2027-02-05", dpw: 5 }],
+  };
+  await page.goto(`/#${lz.compressToEncodedURIComponent(JSON.stringify(old))}`);
+  await expect(page).toHaveURL(/\/plans\/[^/#]+$/);
+  await expect(page.getByRole("button", { name: /^Kim med Ada/ })).toBeVisible();
+});

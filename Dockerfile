@@ -1,6 +1,27 @@
-# Lightweight static server for the single-page app (all logic in index.html)
-FROM nginx:1.27-alpine
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY web web
+RUN node web/build.mjs
 
-COPY index.html /usr/share/nginx/html/
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+COPY --from=web /src/web/dist web/dist
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/parplan ./cmd/parplan \
+    && mkdir /out/data
 
-EXPOSE 80
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /out/parplan /parplan
+COPY --from=build --chown=65532:65532 /out/data /data
+USER 65532:65532
+ENV PARPLAN_DB=/data/parplan.db
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=6s --start-period=5s CMD ["/parplan", "healthcheck"]
+ENTRYPOINT ["/parplan"]

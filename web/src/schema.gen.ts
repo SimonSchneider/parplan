@@ -1,0 +1,79 @@
+// Code generated from internal/schema by `make generate`. DO NOT EDIT.
+
+export interface Types {
+  plan: {
+    name: string;
+  };
+  parent: {
+    parent: number | null;
+    name: string;
+    salary: number | null;
+    kommun: string;
+    forsamling: string;
+    churchTax: boolean;
+  };
+  child: {
+    name: string;
+    birthDate: string;
+    births: number | null;
+    preschoolDate: string;
+    usedSjuk0: number | null;
+    usedLagsta0: number | null;
+    usedSjuk1: number | null;
+    usedLagsta1: number | null;
+    createdAt: number | null;
+  };
+  topup: {
+    parent: number | null;
+    child: string | null;
+    pct: number | null;
+    months: number | null;
+    createdAt: number | null;
+  };
+  rule: {
+    parent: number | null;
+    child: string | null;
+    start: string;
+    end: string;
+    daysPerWeek: number | null;
+    createdAt: number | null;
+  };
+  yearGoal: {
+    child: string | null;
+    year: number | null;
+    days: number | null;
+    createdAt: number | null;
+  };
+  day: {
+    date: string;
+    parent: number | null;
+    vacation: boolean;
+    leave: string;
+  };
+}
+
+export type TypeName = keyof Types;
+
+export type RootTypeName = | "plan";
+
+/** Values of fields that were never written, or were set to null. */
+export const defaults: { [T in TypeName]: Types[T] } = {
+  plan: { name: "" },
+  parent: { parent: null, name: "", salary: null, kommun: "", forsamling: "", churchTax: false },
+  child: { name: "", birthDate: "", births: null, preschoolDate: "", usedSjuk0: null, usedLagsta0: null, usedSjuk1: null, usedLagsta1: null, createdAt: null },
+  topup: { parent: null, child: null, pct: null, months: null, createdAt: null },
+  rule: { parent: null, child: null, start: "", end: "", daysPerWeek: null, createdAt: null },
+  yearGoal: { child: null, year: null, days: null, createdAt: null },
+  day: { date: "", parent: null, vacation: false, leave: "" },
+};
+
+/** Longest value the server accepts, for use as an input's maxLength. */
+export const maxLength = {
+  plan: { name: 100 },
+  parent: { name: 100, kommun: 100, forsamling: 100 },
+  child: { name: 100, birthDate: 10, preschoolDate: 10 },
+  topup: { },
+  rule: { start: 10, end: 10 },
+  yearGoal: { },
+  day: { date: 10, leave: 64 },
+} as const;
