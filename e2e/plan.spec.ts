@@ -45,6 +45,40 @@ test("it warns when a plan breaks the rules", async ({ page }) => {
   await expect(page.getByRole("row", { name: /Mest per dag/ })).toContainText("1 267 kr");
 });
 
+test("a plan counts from what was used on a date", async ({ page }) => {
+  await newPlan(page);
+  await addPeriod(page, "Kim", "2027-01-04", "2027-02-28");
+  await addPeriod(page, "Kim", "2027-03-01", "2027-03-31");
+  const tab = (name: string) => page.getByRole("navigation").getByRole("link", { name });
+  await tab("Dagar").click();
+  await page.getByRole("button", { name: "Ange nuläget" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Räkna från och med").fill("2027-03-11");
+  // It starts from what the plan says: 56 days until March, and 10 of March.
+  await expect(sheet.getByLabel("Kim, sjukpenningnivå")).toHaveValue("66");
+  await sheet.getByLabel("Kim, sjukpenningnivå").fill("400");
+  await sheet.getByRole("button", { name: "Spara" }).click();
+  await expect(sheet.getByRole("alert")).toContainText("från 0 till 300");
+  await sheet.getByLabel("Kim, sjukpenningnivå").fill("70");
+  await sheet.getByLabel("Robin, sjukpenningnivå").fill("12");
+  await sheet.getByLabel("Robin, sjukpenningnivå").press("Enter");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("region", { name: "Nuläge" }).getByRole("row", { name: /^Sjukpenningnivå/ })).toContainText(/70.*12/);
+
+  // 21 days of March are left to count.
+  await tab("Plan").click();
+  await expect(page.locator(".tiles strong")).toHaveText(["21", "0", `${480 - 70 - 12 - 21}`]);
+  await expect(page.getByRole("button", { name: /^Kim med Ada/ })).toHaveCount(1);
+  await page.getByText(/^1 period före/).click();
+  await expect(page.getByRole("button", { name: /^Kim med Ada/ })).toHaveCount(2);
+
+  await tab("Dagar").click();
+  await page.getByRole("button", { name: "Ändra" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ta bort" }).click();
+  await tab("Plan").click();
+  await expect(page.locator(".tiles strong")).toHaveText(["87", "0", "393"]);
+});
+
 test("days change in the calendar by tapping, by week and by dragging", async ({ page }) => {
   await newPlan(page);
   await addPeriod(page, "Kim", "2027-02-01", "2027-02-05", 5);

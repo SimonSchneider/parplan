@@ -21,6 +21,7 @@ Parplan plans parental leave in Sweden for two parents. It's local-first: the ap
 - Without an account, data is in a database called `local`. It moves to the user's own at the first sign-in (`sync/local.ts`).
 - Parents and calendar days have ids that follow from the plan, the parent and the date, so that two devices make the same one.
 - The type `rule` is a period of leave. `day` is a change in the calendar: leave for a child, vacation, or no leave where a period has it.
+- With a `stateDate`, the plan counts from that day, on top of the `state*` fields of each child, which then replace `used*`. Leave before it is only a record: it shows, but doesn't touch the balance or the checks. Only months with a top-up from the employer are still counted from the records.
 - Data already stored must stay readable: add fields, don't change what one means.
 
 ## The rules
@@ -60,3 +61,7 @@ Decisions that aren't law:
 ## Before a pull request
 
 `make check test`, and `make e2e` for anything you can see. `make e2e-worker` too if you changed the server.
+
+## Merging
+
+Simon doesn't review code. Merge your own pull request once every check passes and nothing is left to fix or decide. Merging to `main` deploys the app, so stored plans must keep working. Then say what changed for the people who use it.

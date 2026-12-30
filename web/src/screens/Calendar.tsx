@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { PARENTS, yearStats, type Pi } from "../plan/calc.ts";
+import { PARENTS, swedishDate, yearStats, type Pi } from "../plan/calc.ts";
 import { holidays, parseDate, toYMD, weekRows } from "../plan/dates.ts";
 import { clearOwnLeave, hasOwnLeave, paint, painted, type Brush } from "../plan/model.ts";
 import { Confirm, Icon, Segments } from "../ui/widgets.tsx";
@@ -72,6 +72,7 @@ export function Calendar({ plan }: { plan: PlanView }) {
         </div>
       )}
       {plan.canEdit && <p class="hint">Tryck på en dag för att lägga till eller ta bort. Tryck på veckonumret för hela veckan. Med mus kan du dra.</p>}
+      {data.from && <p class="hint">Dagar före {swedishDate(data.from)} är bleka. De är bara till för minnet och räknas inte.</p>}
       <div class="year">
         <button type="button" class="icon-button" aria-label="Förra året" onClick={() => setYear(year - 1)}>
           <Icon name="back" />
@@ -136,7 +137,7 @@ export function Calendar({ plan }: { plan: PlanView }) {
                     return id ? `${data.parents[p].name}: ledig med ${children.find((c) => c.id === id)?.name ?? ""}` : "";
                   }).filter(Boolean);
                   const label = [parseDate(date)!.toLocaleDateString("sv-SE", { weekday: "short", day: "numeric", month: "long" }), free.get(date), ...what].filter(Boolean).join(", ");
-                  const classes = ["day", (i > 4 || free.has(date)) && "free", free.has(date) && "holiday", date === today && "today"].filter(Boolean).join(" ");
+                  const classes = ["day", (i > 4 || free.has(date)) && "free", free.has(date) && "holiday", date === today && "today", data.from && date < data.from && "past"].filter(Boolean).join(" ");
                   return (
                     <button key={date} type="button" class={classes} data-date={date} disabled={!plan.canEdit} title={label} aria-label={label}>
                       <span>{Number(date.slice(8))}</span>

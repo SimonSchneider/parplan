@@ -2,7 +2,7 @@
 // what they and the law say. See web/src/plan/rules.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculate, PARENTS, Schedule, suggestYears, usualIncome, yearStats, type Child, type Period, type Pi, type PlanData, type Result } from "../src/plan/calc.ts";
+import { calculate, PARENTS, Schedule, stateAt, suggestYears, usualIncome, yearStats, type Child, type Period, type Pi, type PlanData, type Result, type State } from "../src/plan/calc.ts";
 import { addDays, holidays, isoWeek, parseDate, toYMD, weekRows } from "../src/plan/dates.ts";
 import { dailyRate, daysFor, maxSgi, saveable } from "../src/plan/rules.ts";
 import { tableNumber, taxOn, type TaxTable } from "../src/plan/tax.ts";
@@ -216,6 +216,68 @@ test("Swedish holidays and weeks", () => {
   const rows = weekRows(2027);
   assert.deepEqual([rows.length, rows[0]!.week, rows[0]!.days[4], rows[0]!.days[3]], [53, 53, "2027-01-01", undefined]);
   assert.deepEqual(["2027-02-30", "0002-01-01", "", "x"].map(parseDate), [undefined, undefined, undefined, undefined]);
+});
+
+const state = (kim: [number, number], robin: [number, number], double = 0, since4 = 0): State => ({ used: usedUp(kim, robin), double, since4 });
+const counted = (from: string, s: State, change: Partial<PlanData> = {}) => plan({ from, children: [{ ...ada, state: s }], ...change });
+
+test("with a state, days count from its date and what's before is a record", () => {
+  // 100 days are known, whatever the period and the old count say about the time before.
+  const p = counted("2027-03-10", state([100, 0], [5, 0]), { periods: [period(0, "2027-01-04", "2027-03-16")] });
+  p.children[0]!.used = usedUp([50, 0], [0, 0]);
+  const r = calculate(p);
+  assert.deepEqual(used(r, 0), { sjuk: 107, lagsta: 0 }); // 10–16 March
+  assert.deepEqual([r.pools[0]!.planned(0), r.pools[0]!.planned(1), r.pools[0]!.left()], [7, 0, 480 - 112]);
+  // The months are whole, so that the income is right.
+  assert.deepEqual(r.months.map((m) => m.parents[0].days), [28, 28, 16]);
+  // On the date itself, it counts.
+  assert.equal(calculate({ ...p, from: "2027-03-16" }).pools[0]!.planned(0), 1);
+  assert.equal(calculate({ ...p, from: "2027-03-17" }).pools[0]!.planned(0), 0);
+});
+
+test("rules aren't checked before the date of the state", () => {
+  const change = { periods: [period(0, "2027-01-04", "2027-03-31"), period(1, "2027-01-04", "2027-03-31")], leave: [new Map([["2028-02-05", "ada"]]), new Map()] as PlanData["leave"] };
+  assert.deepEqual(titles(calculate(plan(change))).slice(0, 2), ["För många dubbeldagar", "Helg utan arbetsdag intill"]);
+  const r = calculate(counted("2028-03-01", state([87, 0], [87, 0], 60), change));
+  assert.deepEqual([titles(r, "error"), titles(r, "warn")], [[], []]);
+});
+
+test("days together before the date use up the 60, and don't use up the reserved ones", () => {
+  const both = [period(0, "2027-06-07", "2027-06-13"), period(1, "2027-06-07", "2027-06-13")];
+  const r = calculate(counted("2027-06-01", state([100, 0], [58, 0], 58), { periods: both }));
+  assert.equal(r.pools[0]!.doubleDays, 60);
+  assert.equal(unpaid(r, 1), 5);
+  // Kim had 42 alone and takes 5 more. Robin had none alone.
+  assert.deepEqual([r.pools[0]!.reservedLeft(0), r.pools[0]!.reservedLeft(1)], [90 - 47, 90]);
+});
+
+test("after the fourth birthday, a state knows how many of the 96 days are left", () => {
+  // 300 were used by then, so 84 of 180 were lost. 10 of the 96 are used since.
+  const r = calculate(counted("2031-06-02", state([200, 0], [110, 0], 0, 10), { periods: [period(1, "2031-06-02", "2031-09-07")] })); // 98 days
+  assert.equal(r.pools[0]!.planned(1), 86);
+  assert.ok(titles(r, "error").includes("Fler än 96 dagar efter 4-årsdagen"));
+  // With 450 used by then, there were only 30 left, and nothing was lost.
+  const few = calculate(counted("2031-06-02", state([300, 60], [90, 10], 0, 10), { periods: [period(1, "2031-06-02", "2031-07-06")] }));
+  assert.equal(few.pools[0]!.planned(1), 20);
+});
+
+test("a state can be taken from the plan, and then changes nothing", () => {
+  const p = plan({ periods: [period(0, "2027-01-04", "2027-10-31"), period(1, "2027-02-01", "2027-02-28"), period(1, "2027-11-01", "2028-05-31"), period(0, "2031-01-06", "2031-03-02")] });
+  const whole = calculate(p);
+  for (const date of ["2027-01-01", "2027-02-10", "2027-12-24", "2031-01-04", "2031-02-01", "2032-01-01"]) {
+    const s = stateAt(p, date).get("ada")!;
+    const from = { ...p, from: date, children: [{ ...ada, state: s }] };
+    const r = calculate(from);
+    assert.deepEqual([r.pools[0]!.state, r.pools[0]!.left(), r.pools[0]!.leftOn("2032-01-01"), r.months], [whole.pools[0]!.state, whole.pools[0]!.left(), whole.pools[0]!.leftOn("2032-01-01"), whole.months], date);
+    assert.deepEqual(stateAt(from, date).get("ada"), s);
+    assert.deepEqual(stateAt(from, "2032-01-01").get("ada"), whole.pools[0]!.state);
+  }
+});
+
+test("the employer's months before the date still count", () => {
+  const parents: PlanData["parents"] = [{ name: "Kim", salary: 40_000, topups: [{ child: "ada", pct: 10, months: 2 }] }, plan().parents[1]];
+  const r = calculate(counted("2027-03-01", state([28, 0], [0, 0]), { parents, periods: [period(0, "2027-02-01", "2027-04-30")] }));
+  assert.deepEqual(r.months.map((m) => m.parents[0].topup), [4000, 4000, 0]);
 });
 
 test("nothing breaks without any children or dates", () => {

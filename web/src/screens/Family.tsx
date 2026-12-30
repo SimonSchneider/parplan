@@ -66,16 +66,22 @@ function ChildCard({ child, plan }: { child: Row<"child">; plan: PlanView }) {
       </div>
       <p class="hint">Från förskolestarten räknar vi med att föräldern jobbar de dagar i en period som är utan föräldrapenning.</p>
       <Births value={births} disabled={disabled} onChange={(n) => save({ births: n })} />
-      <details open={anyUsed}>
-        <summary>Dagar ni redan har tagit ut</summary>
-        <p class="hint">Bara dagar som inte finns i planen. Ni ser dem på Mina sidor hos Försäkringskassan.</p>
-        {PARENTS.map((pi) => (
-          <div class="pair" key={pi}>
-            <NumberField label={`${data.parents[pi].name}, sjukpenningnivå`} value={child[usedFields[pi][0]]} min={0} max={most} disabled={disabled} onSave={(n) => save({ [usedFields[pi][0]]: n })} />
-            <NumberField label="Lägstanivå" value={child[usedFields[pi][1]]} min={0} max={total.lagsta} disabled={disabled} onSave={(n) => save({ [usedFields[pi][1]]: n })} />
-          </div>
-        ))}
-      </details>
+      {!anyUsed || data.from ? (
+        <p class="hint">
+          Dagar ni redan har tagit ut anger ni som <Link href={`/plans/${plan.row.id}/days`}>nuläge under Dagar</Link>.
+        </p>
+      ) : (
+        <details open>
+          <summary>Dagar ni redan har tagit ut</summary>
+          <p class="hint">Bara dagar som inte finns i planen. Ni ser dem på Mina sidor hos Försäkringskassan.</p>
+          {PARENTS.map((pi) => (
+            <div class="pair" key={pi}>
+              <NumberField label={`${data.parents[pi].name}, sjukpenningnivå`} value={child[usedFields[pi][0]]} min={0} max={most} disabled={disabled} onSave={(n) => save({ [usedFields[pi][0]]: n })} />
+              <NumberField label="Lägstanivå" value={child[usedFields[pi][1]]} min={0} max={total.lagsta} disabled={disabled} onSave={(n) => save({ [usedFields[pi][1]]: n })} />
+            </div>
+          ))}
+        </details>
+      )}
       {canEdit && (
         <button type="button" class="danger small" onClick={() => setRemoving(true)}>
           Ta bort {child.name}

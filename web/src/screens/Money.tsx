@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { both, PARENTS, usualIncome, type Month, type ParentMonth, type Pi } from "../plan/calc.ts";
+import { both, PARENTS, swedishDate, usualIncome, type Month, type ParentMonth, type Pi } from "../plan/calc.ts";
 import { monthName } from "../plan/dates.ts";
 import { dailyRate, LAST_KNOWN_YEAR } from "../plan/rules.ts";
 import { taxData } from "../plan/tax.ts";
@@ -13,7 +13,10 @@ export function Money({ plan }: { plan: PlanView }) {
   const [open, setOpen] = useState<string>();
   const family = `/plans/${row.id}/family`;
   const noSalary = PARENTS.filter((pi) => data.parents[pi].salary <= 0);
-  const months = result.months;
+  // The month that the count starts in is shown whole.
+  const counts = (m: Month) => !data.from || `${m.year}-${String(m.month).padStart(2, "0")}` >= data.from.slice(0, 7);
+  const months = result.months.filter(counts);
+  const past = result.months.filter((m) => !counts(m));
   if (months.length === 0) return <p class="empty">Lägg till en period under Plan, så visas inkomsten månad för månad här.</p>;
   const net = data.parents.every((p) => p.taxTable);
   const of = (p: ParentMonth) => (net ? p.net! : p.gross);
@@ -21,9 +24,36 @@ export function Money({ plan }: { plan: PlanView }) {
   const total = (m: Month) => of(m.parents[0]) + of(m.parents[1]);
   const all = usual[0] + usual[1];
   const lost = both((pi) => months.reduce((n, m) => n + usual[pi] - of(m.parents[pi]), 0));
-  const most = Math.max(1, all, ...months.map(total));
+  const most = Math.max(1, all, ...result.months.map(total));
   const kr = (n: number) => `${formatNumber(n)} kr`;
   const average = months.reduce((n, m) => n + total(m), 0) / months.length;
+  const bars = (some: Month[]) => (
+    <ul class="bars months-money">
+      {some.map((m, i) => {
+        const key = `${m.year}-${m.month}`;
+        const [a, b] = [of(m.parents[0]), of(m.parents[1])];
+        return (
+          <li key={key}>
+            <button type="button" aria-expanded={open === key} onClick={() => setOpen(open === key ? undefined : key)}>
+              <span>
+                {monthName(m.month)} {(i === 0 || m.month === 1) && <small>{m.year}</small>}
+              </span>
+              <span class="bar">
+                <i class="p0" title={`${data.parents[0].name}: ${kr(a)}`} style={{ width: `${(a / most) * 100}%` }} />
+                <i class="p1" title={`${data.parents[1].name}: ${kr(b)}`} style={{ width: `${(b / most) * 100}%` }} />
+                <b style={{ left: `${(all / most) * 100}%` }} title={`Som vanligt: ${kr(all)}`} />
+              </span>
+              <strong>
+                {formatNumber(a + b)}
+                {all > 0 && <small>{Math.round(((a + b) / all) * 100)} %</small>}
+              </strong>
+            </button>
+            {open === key && <Details month={m} plan={plan} net={net} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <div class="money">
       <ul class="tiles">
@@ -62,31 +92,16 @@ export function Money({ plan }: { plan: PlanView }) {
             </li>
           ))}
         </ul>
-        <ul class="bars months-money">
-          {months.map((m, i) => {
-            const key = `${m.year}-${m.month}`;
-            const [a, b] = [of(m.parents[0]), of(m.parents[1])];
-            return (
-              <li key={key}>
-                <button type="button" aria-expanded={open === key} onClick={() => setOpen(open === key ? undefined : key)}>
-                  <span>
-                    {monthName(m.month)} {(i === 0 || m.month === 1) && <small>{m.year}</small>}
-                  </span>
-                  <span class="bar">
-                    <i class="p0" title={`${data.parents[0].name}: ${kr(a)}`} style={{ width: `${(a / most) * 100}%` }} />
-                    <i class="p1" title={`${data.parents[1].name}: ${kr(b)}`} style={{ width: `${(b / most) * 100}%` }} />
-                    <b style={{ left: `${(all / most) * 100}%` }} title={`Som vanligt: ${kr(all)}`} />
-                  </span>
-                  <strong>
-                    {formatNumber(a + b)}
-                    {all > 0 && <small>{Math.round(((a + b) / all) * 100)} %</small>}
-                  </strong>
-                </button>
-                {open === key && <Details month={m} plan={plan} net={net} />}
-              </li>
-            );
-          })}
-        </ul>
+        {bars(months)}
+        {past.length > 0 && (
+          <details>
+            <summary>
+              {count(past.length, "månad", "månader")} före {swedishDate(data.from!)}
+            </summary>
+            <p class="hint">Bara till för minnet, och räknat med dagens löner. De är inte med i summorna.</p>
+            {bars(past)}
+          </details>
+        )}
       </section>
       <section>
         <h2>Vad det kostar var och en</h2>

@@ -18,6 +18,9 @@ export function Rules() {
         <li>
           Från 4-årsdagen får ni ha högst {saveable(1)} dagar kvar, eller {saveable(2)} för tvillingar. De ska vara uttagna innan barnet fyller 12. Den som inte har slutat femte klass då har något längre på sig, vilket planen inte räknar med.
         </li>
+        <li>
+          Med ett nuläge räknar planen från det datumet, med de dagar ni har angett som uttagna. Dubbeldagar och dagar efter 4-årsdagen anges för sig, eftersom de har egna gränser. Det som är tidigare i planen ändrar inte hur många dagar som är kvar, men månader med föräldralön räknas även då.
+        </li>
         <li>Dagar kan tas ut tidigast {DAYS_BEFORE_BIRTH} dagar före beräknad födsel.</li>
         <li>Föräldrapenning på en helg eller röd dag kräver föräldrapenning även arbetsdagen före eller efter. Vi antar att ni jobbar måndag till fredag.</li>
       </ul>

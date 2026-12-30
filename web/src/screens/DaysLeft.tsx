@@ -5,6 +5,7 @@ import { goalsOf } from "../plan/model.ts";
 import { dailyRate, LAGSTA } from "../plan/rules.ts";
 import { useApp } from "../ui/context.tsx";
 import { count, formatNumber, Icon, NumberField, Sheet } from "../ui/widgets.tsx";
+import { CurrentState } from "./CurrentState.tsx";
 import type { PlanView } from "./usePlan.ts";
 
 /** The days for each child: used, reserved and left, and when to use the rest. */
@@ -23,6 +24,7 @@ export function DaysLeft({ plan }: { plan: PlanView }) {
         {result.pools.map((p) => (
           <Balance key={p.child.id} pool={p} plan={plan} />
         ))}
+        <CurrentState plan={plan} />
       </div>
       <div>
         <section>
