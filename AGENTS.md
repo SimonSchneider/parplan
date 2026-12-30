@@ -20,7 +20,7 @@ Parplan plans parental leave in Sweden for two parents. It's local-first: the ap
 - Edits go to an outbox, and `POST /api/sync` exchanges them for what's new. `GET /api/events` tells when there's something new.
 - Without an account, data is in a database called `local`. It moves to the user's own at the first sign-in (`sync/local.ts`).
 - Parents and calendar days have ids that follow from the plan, the parent and the date, so that two devices make the same one.
-- The type `rule` is a period of leave. `day` is a change in the calendar: leave for a child, vacation, or no leave where a period has it.
+- The type `rule` is a period of leave. `day` is a change in the calendar: leave for a child, vacation, no leave where a period has it, or whether a day without leave is work or at home.
 - With a `stateDate`, the plan counts from that day, on top of the `state*` fields of each child, which then replace `used*`. Leave before it is only a record: it shows, but doesn't touch the balance or the checks. Only months with a top-up from the employer are still counted from the records.
 - Data already stored must stay readable: add fields, don't change what one means.
 
@@ -45,7 +45,7 @@ They're in `web/src/plan/rules.ts`, used by `calc.ts`, and explained to users in
 Decisions that aren't law:
 
 - The better paid days are used first, and days pass between the parents as needed.
-- Salary goes down by workday. Until the child starts preschool, workdays inside a period count as time off, also those without föräldrapenning.
+- Salary goes down by workday. Whether the workdays without föräldrapenning in a period are work or at home is up to the period (`rest`), and a day in the calendar can say otherwise. If neither does, they are at home until the child starts preschool.
 - Net income uses column 1 of the tax table for salary and column 5 for föräldrapenning, on the sum of the two.
 - Days that are left are spread evenly over the years until they run out, except for the years with a goal (`yearGoal`). Days that can't be kept past the 4th birthday go before it.
 - What isn't covered is listed at the end of `Rules.tsx`.

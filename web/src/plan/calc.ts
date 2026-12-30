@@ -45,12 +45,17 @@ export interface Parent {
   taxTable?: TaxTable | undefined;
 }
 
+/** What a parent does on a weekday without leave or vacation. */
+export type Rest = "work" | "home";
+
 export interface Period {
   parent: Pi;
   child: string;
   start: string;
   end: string;
   daysPerWeek: number;
+  /** On the other weekdays. If nobody said, at home until preschool. */
+  rest?: Rest | undefined;
 }
 
 export interface PlanData {
@@ -64,6 +69,8 @@ export interface PlanData {
   vacation: Both<Set<string>>;
   /** By parent and day, a child to be on leave for, or null for no leave, whatever the periods say. */
   leave: Both<Map<string, string | null>>;
+  /** By parent and weekday, what they do without leave, whatever the periods say. */
+  rest: Both<Map<string, Rest>>;
 }
 
 /** Who is on leave when, and for which child. */
@@ -72,8 +79,8 @@ export class Schedule {
   /** All days with leave, in order. */
   readonly days: Both<string[]>;
   private readonly fromPeriods: Both<Map<string, string>> = [new Map(), new Map()];
-  /** By parent, days in a period, with or without leave, and whose period it is. */
-  private readonly inPeriod: Both<Map<string, string>> = [new Map(), new Map()];
+  /** By parent, days in a period, with or without leave. */
+  private readonly inPeriod: Both<Map<string, Period>> = [new Map(), new Map()];
 
   constructor(plan: PlanData) {
     this.plan = plan;
@@ -89,7 +96,7 @@ export class Schedule {
         for (let i = 0; i < 7; i++) {
           const day = addDays(monday, i);
           if (day < start || day > end) continue;
-          this.inPeriod[p.parent].set(toYMD(day), p.child);
+          this.inPeriod[p.parent].set(toYMD(day), p);
           if (left[i < 5 ? 0 : 1]!-- > 0) this.fromPeriods[p.parent].set(toYMD(day), p.child);
         }
       }
@@ -113,16 +120,37 @@ export class Schedule {
     return own === undefined ? this.byPeriods(pi, date) : (own ?? undefined);
   }
 
-  /** The child that a parent stays at home for on a day without föräldrapenning: all of a period does, until preschool. */
-  atHome(pi: Pi, date: string): string | undefined {
-    if (this.onVacation(pi, date) || this.onLeave(pi, date)) return undefined;
-    const id = this.inPeriod[pi].get(date);
-    const preschool = this.plan.children.find((c) => c.id === id)?.preschoolDate;
-    if (!id || (preschool && date >= preschool)) return undefined;
-    const monday = mondayOf(parseDate(date)!);
-    // Whoever cleared all of a week is back at work.
-    return [0, 1, 2, 3, 4, 5, 6].some((i) => this.onLeave(pi, toYMD(addDays(monday, i)))) ? id : undefined;
+  /** Whether a parent stays at home on a weekday without föräldrapenning or vacation. Otherwise they work. */
+  atHome(pi: Pi, date: string): boolean {
+    if (!isWeekday(parseDate(date)!) || this.onVacation(pi, date) || this.onLeave(pi, date)) return false;
+    const own = this.plan.rest[pi].get(date);
+    return own ? own === "home" : this.homeByPeriods(pi, date);
   }
+
+  /** The days that someone marked as at home. */
+  ownHome(pi: Pi): string[] {
+    return [...this.plan.rest[pi].keys()].filter((d) => parseDate(d) && this.plan.rest[pi].get(d) === "home" && this.atHome(pi, d));
+  }
+
+  /** Whether the periods say that a parent is at home on a weekday, if it has no leave. */
+  homeByPeriods(pi: Pi, date: string): boolean {
+    const period = this.inPeriod[pi].get(date);
+    if (!period || period.rest === "work") return false;
+    const preschool = this.plan.children.find((c) => c.id === period.child)?.preschoolDate;
+    if (!period.rest && preschool && date >= preschool) return false;
+    // Whoever cleared all of a week is back at work.
+    return this.leaveInWeek(pi, date);
+  }
+
+  leaveInWeek(pi: Pi, date: string): boolean {
+    return weekOf(date).some((d) => this.onLeave(pi, d));
+  }
+}
+
+/** The week that a date is in, from Monday. */
+function weekOf(date: string): string[] {
+  const monday = mondayOf(parseDate(date)!);
+  return [0, 1, 2, 3, 4, 5, 6].map((i) => toYMD(addDays(monday, i)));
 }
 
 // Counting days
@@ -323,7 +351,7 @@ export function calculate(plan: PlanData, schedule = new Schedule(plan)): Result
   const refused = new Map<string, { pi: Pi; pool: Pool; why: Refusal; dates: string[] }>();
   const months: Month[] = [];
   const topupMonths: Both<Record<string, number>> = [{}, {}];
-  const dates = PARENTS.flatMap((pi) => [...schedule.days[pi], ...plan.vacation[pi]]).filter((d) => parseDate(d)).sort();
+  const dates = PARENTS.flatMap((pi) => [...schedule.days[pi], ...plan.vacation[pi], ...schedule.ownHome(pi)]).filter((d) => parseDate(d)).sort();
   const [first, last] = [parseDate(dates[0]), parseDate(dates.at(-1))];
   if (first && last) {
     for (let start = new Date(first.getFullYear(), first.getMonth(), 1); start <= last; start = addMonths(start, 1)) {
@@ -456,19 +484,21 @@ function shortWeeks(schedule: Schedule, pi: Pi): Issue[] {
   const { children, parents } = schedule.plan;
   const byId = new Map(children.map((c) => [c.id, c]));
   const weeks = new Map<string, { monday: Date; child: Child; missing: boolean }>();
-  for (const date of schedule.days[pi]) {
+  for (const date of [...schedule.days[pi], ...schedule.ownHome(pi)].sort()) {
     if (date < (schedule.plan.from ?? "")) continue;
-    const child = byId.get(schedule.onLeave(pi, date)!);
+    // At home without föräldrapenning, the youngest child protects the SGI.
+    const child = byId.get(schedule.onLeave(pi, date)!) ?? children.filter((c) => parseDate(c.birthDate) && c.birthDate <= date).sort((a, b) => b.birthDate.localeCompare(a.birthDate))[0];
     const born = parseDate(child?.birthDate);
     const day = parseDate(date);
     if (!child || !born || !day || day < addYears(born, 1)) continue;
     const monday = mondayOf(day);
     const key = toYMD(monday);
     if (weeks.has(key)) continue;
-    // Only days at home count. Before and after a period, people work.
-    const week = [0, 1, 2, 3, 4, 5, 6].map((i) => toYMD(addDays(monday, i)));
-    const covered = week.filter((d) => schedule.onLeave(pi, d) || schedule.onVacation(pi, d)).length;
-    weeks.set(key, { monday, child, missing: covered < DAYS_FOR_SGI && week.slice(0, 5).some((d) => schedule.atHome(pi, d)) });
+    // Work counts like föräldrapenning. Before and after a period, people work.
+    const week = weekOf(date);
+    const works = (d: string) => isWeekday(parseDate(d)!) && !schedule.atHome(pi, d);
+    const covered = week.filter((d) => schedule.onLeave(pi, d) || schedule.onVacation(pi, d) || works(d)).length;
+    weeks.set(key, { monday, child, missing: covered < DAYS_FOR_SGI });
   }
   const short = [...weeks.values()].filter((w) => w.missing);
   const [first, last] = [short[0], short.at(-1)];
@@ -479,7 +509,7 @@ function shortWeeks(schedule: Schedule, pi: Pi): Issue[] {
     {
       type: "warn",
       title: `${parents[pi].name} kan förlora sin SGI`,
-      text: `Efter ${genitive(first.child.name)} 1-årsdag behövs minst ${DAYS_FOR_SGI} dagar föräldrapenning i veckan för den som inte jobbar. Så är det inte ${when}. SGI:n avgör även sjukpenning och vab.`,
+      text: `Efter ${genitive(first.child.name)} 1-årsdag behövs minst ${DAYS_FOR_SGI} dagar föräldrapenning i veckan för den som inte jobbar. Så är det inte ${when}. SGI:n avgör även sjukpenning och vab. Jobbar ${parents[pi].name} de andra dagarna? Ange det på perioden eller i kalendern.`,
     },
   ];
 }

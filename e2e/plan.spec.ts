@@ -101,11 +101,35 @@ test("days change in the calendar by tapping, by week and by dragging", async ({
   await day(/ 7 april/).hover();
   await page.mouse.up();
   for (const d of [/ 5 april/, / 6 april/, / 7 april/]) await expect(day(d)).toHaveAccessibleName(/Robin: ledig med Ada/);
-  await expect(day(/ 8 april/)).not.toHaveAccessibleName(/Robin/);
+  await expect(day(/ 8 april/)).not.toHaveAccessibleName(/Robin: ledig/);
   await page.getByRole("button", { name: "Återställ enstaka lediga dagar" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Återställ" }).click();
   await expect(day(/ 5 april/)).not.toHaveAccessibleName(/Robin/);
   await expect(day(/ 1 februari/)).toHaveAccessibleName(/Kim: semester/);
+});
+
+test("the calendar tells work from being at home on the days without föräldrapenning", async ({ page }) => {
+  await newPlan(page);
+  await addPeriod(page, "Kim", "2027-02-01", "2027-02-14", 4);
+  const tab = (name: string) => page.getByRole("navigation").getByRole("link", { name });
+  const day = (label: RegExp) => page.getByRole("button", { name: label });
+  await tab("Kalender").click();
+  await expect(day(/ 5 februari/)).toHaveAccessibleName(/Kim: hemma obetalt/);
+  await tab("Plan").click();
+  await page.getByRole("button", { name: /^Kim med Ada.*Hemma övriga vardagar/ }).click();
+  await page.getByRole("dialog").getByRole("radio", { name: "Jobbar" }).check();
+  await page.getByRole("dialog").getByRole("button", { name: /^Spara/ }).click();
+  await expect(page.getByRole("button", { name: /^Kim med Ada.*Jobbar övriga vardagar/ })).toBeVisible();
+  await tab("Kalender").click();
+  await expect(day(/ 5 februari/)).toHaveAccessibleName(/Kim: jobbar/);
+  // One of the weeks is different.
+  await page.getByRole("radio", { name: "Hemma obetalt" }).check();
+  await page.getByRole("button", { name: "Vecka 6 i februari" }).click();
+  await expect(day(/ 12 februari/)).toHaveAccessibleName(/Kim: hemma obetalt/);
+  await expect(day(/ 11 februari/)).toHaveAccessibleName(/Kim: ledig med Ada/);
+  await expect(day(/ 5 februari/)).toHaveAccessibleName(/Kim: jobbar/);
+  await day(/ 12 februari/).tap();
+  await expect(day(/ 12 februari/)).toHaveAccessibleName(/Kim: jobbar/);
 });
 
 test("income is after tax once both municipalities are known", async ({ page }) => {

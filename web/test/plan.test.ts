@@ -37,6 +37,31 @@ test("painting leave and vacation takes turns, and what the periods say isn't st
   assert.equal(schedule(store, id).days[0].length, 5);
 });
 
+test("a day without leave can be painted as at home, and back to work", async () => {
+  const store = await open();
+  const { id, child } = newPlan(store);
+  store.create("rule", id, { parent: 0, child, start: "2027-02-01", end: "2027-02-07", daysPerWeek: 4 });
+  const go = (dates: string[], brush: Parameters<typeof paint>[5], add: boolean) => paint(store, id, schedule(store, id), 0, dates, brush, add);
+  const friday = () => schedule(store, id).atHome(0, "2027-02-05");
+  assert.equal(friday(), true); // as periods always have been
+  go(["2027-02-05"], { home: true }, false);
+  assert.equal(friday(), false);
+  go(["2027-02-05", "2027-02-06", "2027-02-04"], { home: true }, true);
+  assert.equal(friday(), true);
+  assert.equal(schedule(store, id).days[0].length, 3); // it takes the place of leave
+  assert.equal(schedule(store, id).atHome(0, "2027-02-06"), false); // a Saturday
+  go(["2027-02-04"], { child }, true);
+  assert.equal(schedule(store, id).days[0].length, 4);
+  go(["2027-02-10"], { home: true }, true);
+  assert.equal(schedule(store, id).atHome(0, "2027-02-10"), true);
+  go(["2027-02-10"], { vacation: true }, true);
+  assert.equal(schedule(store, id).atHome(0, "2027-02-10"), false);
+  go(["2027-02-11"], { home: true }, true);
+  clearOwnLeave(store, id);
+  assert.equal(schedule(store, id).atHome(0, "2027-02-11"), false);
+  assert.equal(hasOwnLeave(store, id), false);
+});
+
 test("removing a child removes what's about it", async () => {
   const store = await open();
   const { id, child } = newPlan(store);

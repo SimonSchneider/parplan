@@ -1,8 +1,8 @@
 // The plan as entities in the store, and what people can do with it.
 import { defaults, type Types } from "../schema.gen.ts";
 import type { Row, Store } from "../sync/store.ts";
-import type { Child, Parent, Pi, PlanData, Schedule, State } from "./calc.ts";
-import { isPlanYear, parseDate } from "./dates.ts";
+import type { Child, Parent, Pi, PlanData, Rest, Schedule, State } from "./calc.ts";
+import { isPlanYear, isWeekday, parseDate } from "./dates.ts";
 import type { TaxTable } from "./tax.ts";
 
 export type ParentRow = Types["parent"] & { index: Pi };
@@ -37,7 +37,7 @@ export function saveParent(store: Store, plan: string, pi: Pi, fields: Partial<O
 }
 
 /** A period as the store has it, called a rule there. */
-export type PeriodFields = Pick<Types["rule"], "parent" | "child" | "start" | "end" | "daysPerWeek">;
+export type PeriodFields = Pick<Types["rule"], "parent" | "child" | "start" | "end" | "daysPerWeek" | "rest">;
 
 /** Oldest first, as the order of what someone added shouldn't change. */
 const byCreation = (a: { createdAt: number | null; id: string }, b: { createdAt: number | null; id: string }) =>
@@ -49,6 +49,7 @@ export const periodsOf = (store: Store, plan: string) => store.all("rule", plan)
 export const goalsOf = (store: Store, plan: string) => store.all("yearGoal", plan).sort((a, b) => (a.year ?? 0) - (b.year ?? 0) || byCreation(a, b));
 export const daysOf = (store: Store, plan: string) => store.all("day", plan);
 
+export const asRest = (text: string): Rest | undefined => (text === "work" || text === "home" ? text : undefined);
 export const asPi = (n: number | null): Pi => (n === 1 ? 1 : 0);
 
 /** What the calculation needs of a plan. */
@@ -85,14 +86,17 @@ export function planData(store: Store, plan: string, taxTable: (parent: ParentRo
     from: parseDate(from) && from,
     children,
     parents: [parent(0), parent(1)],
-    periods: periodsOf(store, plan).map((r) => ({ parent: asPi(r.parent), child: r.child ?? "", start: r.start, end: r.end, daysPerWeek: r.daysPerWeek ?? 7 })),
+    periods: periodsOf(store, plan).map((r) => ({ parent: asPi(r.parent), child: r.child ?? "", start: r.start, end: r.end, daysPerWeek: r.daysPerWeek ?? 7, rest: asRest(r.rest) })),
     goals: goalsOf(store, plan).flatMap((g) => (g.year !== null && isPlanYear(g.year) ? [{ child: g.child ?? "", year: g.year, days: g.days ?? 0 }] : [])),
     vacation: [new Set(), new Set()],
     leave: [new Map(), new Map()],
+    rest: [new Map(), new Map()],
   };
   for (const d of daysOf(store, plan)) {
     const pi = asPi(d.parent);
     if (d.vacation) data.vacation[pi].add(d.date);
+    const rest = asRest(d.rest);
+    if (rest) data.rest[pi].set(d.date, rest);
     if (d.leave === OFF) data.leave[pi].set(d.date, null);
     // A child that was removed meanwhile leaves the day to the periods.
     else if (known.has(d.leave)) data.leave[pi].set(d.date, d.leave);
@@ -119,19 +123,27 @@ export function saveState(store: Store, plan: string, date: string, states: Map<
 /** For a day without leave, although a period says so. */
 const OFF = "off";
 
-export type Brush = { vacation: true } | { child: string };
+/** Home is a weekday at home without föräldrapenning. */
+export type Brush = { vacation: true } | { child: string } | { home: true };
+
+/** Weekends are free anyway, so there's nothing to say about them. */
+export const paintable = (date: string, brush: Brush): boolean => !("home" in brush) || isWeekday(parseDate(date)!);
 
 /** Whether a day has what the brush paints. */
 export function painted(schedule: Schedule, pi: Pi, date: string, brush: Brush): boolean {
+  if ("home" in brush) return schedule.atHome(pi, date);
   return "child" in brush ? schedule.onLeave(pi, date) === brush.child : schedule.onVacation(pi, date);
 }
 
-/** Adds what the brush paints to days, or takes it away. A parent has either vacation or leave on a day. */
+/** Adds what the brush paints to days, or takes it away. A parent has one thing on a day. At home, taken away, is work. */
 export function paint(store: Store, plan: string, schedule: Schedule, pi: Pi, dates: Iterable<string>, brush: Brush, add: boolean): void {
   store.batch(() => {
     for (const date of dates) {
+      if (!paintable(date, brush)) continue;
       const fields: Partial<Types["day"]> = {};
       const child = "child" in brush && add ? brush.child : undefined;
+      if ("home" in brush) fields.rest = add ? "home" : schedule.homeByPeriods(pi, date) ? "work" : "";
+      else if (add && schedule.plan.rest[pi].has(date)) fields.rest = "";
       if ("vacation" in brush || add) fields.vacation = "vacation" in brush && add;
       // Without vacation, only what the day has now changes.
       if ("child" in brush || add) {
@@ -143,12 +155,15 @@ export function paint(store: Store, plan: string, schedule: Schedule, pi: Pi, da
   });
 }
 
-export const hasOwnLeave = (store: Store, plan: string): boolean => daysOf(store, plan).some((d) => d.leave !== "");
+export const hasOwnLeave = (store: Store, plan: string): boolean => daysOf(store, plan).some((d) => d.leave !== "" || d.rest !== "");
 
 /** Leaves all leave to the periods. */
 export function clearOwnLeave(store: Store, plan: string): void {
   store.batch(() => {
-    for (const d of daysOf(store, plan)) if (d.leave !== "") store.update(d, { leave: "" });
+    for (const d of daysOf(store, plan)) {
+      const changed = { ...(d.leave !== "" && { leave: "" }), ...(d.rest !== "" && { rest: "" }) };
+      if (Object.keys(changed).length > 0) store.update(d, changed);
+    }
   });
 }
 

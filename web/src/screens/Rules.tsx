@@ -63,7 +63,7 @@ export function Rules() {
       </table>
       <ul class="prose">
         <li>Sjukpenningnivån är 80 % av 97 % av årslönen, delat med 365.</li>
-        <li>Lönen minskar för varje vardag som man är hemma. Före förskolestarten räknas alla vardagar i en period som hemma, även de utan föräldrapenning.</li>
+        <li>Lönen minskar för varje vardag som man är hemma. På varje period kan ni välja om de andra vardagarna är jobb eller hemma utan ersättning. Annars räknas de som hemma fram till förskolestarten, och som jobb efter den. Enstaka dagar går att ändra i kalendern.</li>
         <li>Efter skatt räknas med Skatteverkets tabeller. Lön ger jobbskatteavdrag, men inte föräldrapenning. Försäkringskassan drar ofta 30 % varje månad, så pengarna kan komma i en annan takt, och resten jämnas ut i deklarationen.</li>
       </ul>
       <h2>Skydda SGI:n</h2>

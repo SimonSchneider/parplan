@@ -2,7 +2,7 @@
 // what they and the law say. See web/src/plan/rules.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculate, PARENTS, Schedule, stateAt, suggestYears, usualIncome, yearStats, type Child, type Period, type Pi, type PlanData, type Result, type State } from "../src/plan/calc.ts";
+import { calculate, PARENTS, Schedule, stateAt, suggestYears, usualIncome, yearStats, type Child, type Period, type Pi, type PlanData, type Rest, type Result, type State } from "../src/plan/calc.ts";
 import { addDays, holidays, isoWeek, parseDate, toYMD, weekRows } from "../src/plan/dates.ts";
 import { dailyRate, daysFor, maxSgi, saveable } from "../src/plan/rules.ts";
 import { tableNumber, taxOn, type TaxTable } from "../src/plan/tax.ts";
@@ -19,6 +19,7 @@ function plan(change: Partial<PlanData> = {}): PlanData {
     goals: [],
     vacation: [new Set(), new Set()],
     leave: [new Map(), new Map()],
+    rest: [new Map(), new Map()],
     ...change,
   };
 }
@@ -144,6 +145,25 @@ test("vacation goes before leave and counts for the SGI", () => {
   const r = calculate(plan({ periods: [period(1, "2028-01-10", "2028-01-30", 5)], vacation: [new Set(), vacation] }));
   assert.equal(used(r, 1).sjuk, 10);
   assert.deepEqual(titles(r, "warn"), []);
+});
+
+test("a period says whether the other weekdays are work or at home, and a day can say otherwise", () => {
+  const go = (rest: Period["rest"], days: [string, Rest][] = [], preschoolDate = "") =>
+    calculate(plan({ children: [{ ...ada, preschoolDate }], periods: [{ ...period(0, "2028-02-07", "2028-02-20", 4), rest }], rest: [new Map(days), new Map()] })); // two weeks, both Fridays without
+  const salary = (r: Result) => Math.round((r.months[0]!.parents[0].salary / 40_000) * 21); // of 21 workdays
+  assert.deepEqual([salary(go(undefined)), salary(go("home")), salary(go("work"))], [11, 11, 13]);
+  assert.deepEqual([salary(go(undefined, [], "2028-01-10")), salary(go("home", [], "2028-01-10"))], [13, 11]);
+  assert.deepEqual([salary(go("home", [["2028-02-11", "work"]])), salary(go("work", [["2028-02-11", "home"]]))], [12, 12]);
+  for (const r of [go("home"), go("work")]) assert.equal(used(r, 0).sjuk, 8);
+  // Only work protects the SGI on the fifth day.
+  assert.deepEqual([titles(go("home"), "warn"), titles(go("work"), "warn")], [["Kim kan förlora sin SGI"], []]);
+  assert.match(go("work", [["2028-02-11", "home"]]).issues.find((i) => i.type === "warn")!.text, /inte vecka 6 2028/);
+});
+
+test("a week marked as at home has no salary, also without any föräldrapenning", () => {
+  const r = calculate(plan({ rest: [new Map(range("2028-02-07", 5).map((d) => [d, "home"])), new Map()] }));
+  assert.deepEqual([r.months.length, r.months[0]!.parents[0].days, Math.round((r.months[0]!.parents[0].salary / 40_000) * 21)], [1, 0, 16]);
+  assert.deepEqual(titles(r, "warn"), ["Kim kan förlora sin SGI"]);
 });
 
 test("the salary goes down by the workdays at home", () => {
