@@ -2,7 +2,7 @@
 // what they and the law say. See web/src/plan/rules.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculate, PARENTS, Schedule, stateAt, suggestYears, topupMonthsAt, usualIncome, vacationYears, yearStats, type Child, type Period, type Pi, type PlanData, type Rest, type Result, type State } from "../src/plan/calc.ts";
+import { calculate, lateDays, PARENTS, Schedule, stateAt, suggestYears, topupMonthsAt, usualIncome, vacationYears, yearStats, type Child, type Period, type Pi, type PlanData, type Rest, type Result, type State } from "../src/plan/calc.ts";
 import { addDays, holidays, isoWeek, parseDate, toYMD, weekRows } from "../src/plan/dates.ts";
 import { dailyRate, daysFor, maxSgi, saveable } from "../src/plan/rules.ts";
 import { tableNumber, taxOn, type TaxTable } from "../src/plan/tax.ts";
@@ -233,7 +233,52 @@ test("a year's days say which child they're for and why they're there", () => {
   for (const y of years) assert.equal(y.parts.reduce((n, x) => n + x.days, 0), y.planned + y.days);
   const saved = years.filter((y) => y.parts.some((x) => x.kind === "saved"));
   assert.equal(saved[0]!.year, 2033); // Bo's 4th birthday is in January
-  assert.deepEqual(saved[0]!.parts.map((x) => x.child), ["ada", "bo"]);
+  // What expires first goes first: never both children's at once, except in the year of the change.
+  for (const kind of ["before4", "saved"]) {
+    const withKind = (child: string) => years.filter((y) => y.parts.some((x) => x.child === child && x.kind === kind)).map((y) => y.year);
+    assert.ok(withKind("ada").at(-1)! <= withKind("bo")[0]!, kind);
+  }
+  assert.ok(Math.max(...saved.slice(1, 5).map((y) => y.days)) - Math.min(...saved.slice(1, 5).map((y) => y.days)) <= 1);
+});
+
+const suggested = (p: PlanData, now = new Date(2026, 11, 29)) => {
+  const schedule = new Schedule(p);
+  const r = calculate(p, schedule);
+  return { years: suggestYears(schedule, r, now), late: lateDays(schedule, r, now).map((x) => [x.child.id, x.days, x.age]) };
+};
+
+test("days are suggested after the date that the plan is fixed until", () => {
+  // 181 days until 3 July 2027, and 10 in 2028. 480 - 191 - 96 = 193 before the 4th birthday.
+  const p = plan({ periods: [period(0, "2027-01-04", "2027-07-03"), period(0, "2028-07-01", "2028-07-10")] });
+  const added = (years: ReturnType<typeof suggested>["years"], year: number) => years.find((y) => y.year === year)?.days ?? 0;
+  assert.equal(added(suggested(p).years, 2027), 0); // after the last leave, in 2028
+  const early = suggested({ ...p, fixedUntil: "2027-09-30" });
+  assert.ok(added(early.years, 2027) > 0);
+  assert.equal(early.years.find((y) => y.year === 2028)!.planned, 10);
+  assert.equal(early.years.reduce((n, y) => n + y.days + y.planned, 0), 480);
+  // 2028 to 2030 are whole years, and 2028 has 10 already.
+  const totals = [2028, 2029, 2030].map((y) => early.years.find((x) => x.year === y)!).map((y) => y.days + y.planned);
+  assert.ok(Math.max(...totals) - Math.min(...totals) <= 1, `${totals}`);
+  assert.deepEqual(early.late, []);
+  const late = suggested({ ...p, fixedUntil: "2029-12-31" });
+  assert.deepEqual([added(late.years, 2028), added(late.years, 2029), late.late.length], [0, 0, 0]);
+});
+
+test("it says which days there's no time for when the plan is fixed for long", () => {
+  const p = plan({ periods: [period(0, "2027-01-04", "2027-07-02")] }); // 180 days, so 204 must be used by 4 January 2031
+  assert.deepEqual(suggested({ ...p, fixedUntil: "2030-12-24" }).late, [["ada", 194, 4]]); // 25 December to 3 January are 10
+  const after = suggested({ ...p, fixedUntil: "2031-06-30" });
+  assert.deepEqual(after.late, [["ada", 204, 4]]);
+  assert.equal(after.years.reduce((n, y) => n + y.days, 0), 96);
+  const over = suggested({ ...p, fixedUntil: "2039-06-30" });
+  assert.deepEqual(over.late, [["ada", 204, 4], ["ada", 96, 12]]);
+  assert.deepEqual(over.years.map((y) => [y.year, y.planned, y.days]), [[2027, 180, 0]]);
+});
+
+test("nothing is lost with many years between the children", () => {
+  const bo: Child = { ...ada, id: "bo", name: "Bo", birthDate: "2036-01-04" };
+  const { years } = suggested(plan({ children: [ada, bo] }));
+  assert.equal(years.reduce((n, y) => n + y.days, 0), 960);
 });
 
 test("vacation is counted from April until March, without weekends and holidays", () => {

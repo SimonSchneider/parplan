@@ -71,6 +71,8 @@ export interface Period {
 export interface PlanData {
   /** The first day that counts, on top of each child's state. What's before is only a record. */
   from?: string | undefined;
+  /** The last day that's settled. Without it, what's left is suggested after the last leave. */
+  fixedUntil?: string | undefined;
   children: Child[];
   parents: Both<Parent>;
   periods: Period[];
@@ -594,8 +596,7 @@ interface Portion {
   days: number;
   deadline: Date;
   kind: "before4" | "saved";
-  /** From when they may be used, if that's not right away. */
-  from?: Date;
+  from: Date;
 }
 
 interface MonthSlot {
@@ -620,32 +621,70 @@ export interface SuggestedYear {
   planned: number;
 }
 
+/** The first day that days are suggested for: after what's settled, or else after the last leave. Never before today. */
+export function suggestedFrom(schedule: Schedule, now = new Date()): Date {
+  const { plan } = schedule;
+  let start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const fixed = parseDate(plan.fixedUntil);
+  for (const day of [parseDate(plan.from), ...(fixed ? [addDays(fixed, 1)] : PARENTS.map((pi) => parseDate(schedule.days[pi].at(-1))))]) {
+    if (day && day > start) start = day;
+  }
+  return start;
+}
+
+/** Days that can't be used in time, as the plan is settled for too long. */
+export interface LateDays {
+  child: Child;
+  days: number;
+  /** The birthday that they had to be used before. */
+  age: number;
+  deadline: Date;
+}
+
+/** What to spread for each child, and what there's no time for. */
+function portionsOf(schedule: Schedule, pools: Pool[], start: Date, now: Date): { portions: Portion[]; late: LateDays[] } {
+  const portions: Portion[] = [];
+  const late: LateDays[] = [];
+  for (const pool of pools) {
+    const { child } = pool;
+    const born = parseDate(child.birthDate);
+    if (!born) continue;
+    const [age4, age12] = [addYears(born, SAVE_UNTIL_AGE), addYears(born, LAST_AGE)];
+    // Of the days until a deadline, those without leave for this child already.
+    const free = (from: Date, until: Date) => {
+      const [a, b] = [toYMD(from), toYMD(until)];
+      const taken = new Set(PARENTS.flatMap((pi) => schedule.days[pi].filter((d) => d >= a && d < b && schedule.onLeave(pi, d) === child.id)));
+      return Math.max(0, daysBetween(from, addDays(until, -1)) - taken.size);
+    };
+    const add = (kind: Portion["kind"], days: number, from: Date, deadline: Date) => {
+      // Only a date that someone chose can be too late. What's over by today is gone anyway.
+      const fits = schedule.plan.fixedUntil ? Math.min(days, free(from, deadline)) : from < deadline ? days : 0;
+      if (fits > 0) portions.push({ child: child.id, days: fits, deadline, kind, from });
+      if (schedule.plan.fixedUntil && days > fits && deadline > now) late.push({ child, days: days - fits, age: kind === "before4" ? SAVE_UNTIL_AGE : LAST_AGE, deadline });
+    };
+    add("before4", pool.tooMany(), start, age4);
+    add("saved", Math.min(pool.leftOn(toYMD(start)), saveable(child.births)), start > age4 ? start : age4, age12);
+  }
+  return { portions: portions.sort((a, b) => a.deadline.getTime() - b.deadline.getTime()), late };
+}
+
+export function lateDays(schedule: Schedule, { pools }: Result, now = new Date()): LateDays[] {
+  return portionsOf(schedule, pools, suggestedFrom(schedule, now), now).late;
+}
+
 /** Spreads the days that are left evenly over the time in which they can be used. */
 export function suggestYears(schedule: Schedule, { pools, months }: Result, now = new Date()): SuggestedYear[] {
   const { plan } = schedule;
-  let start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  for (const date of [plan.from, ...PARENTS.map((pi) => schedule.days[pi].at(-1))]) {
-    const last = parseDate(date);
-    if (last && last > start) start = last;
-  }
-  const portions: Portion[] = [];
-  for (const pool of pools) {
-    const born = parseDate(pool.child.birthDate);
-    if (!born) continue;
-    const [age4, age12] = [addYears(born, SAVE_UNTIL_AGE), addYears(born, LAST_AGE)];
-    const left = pool.leftOn(toYMD(start));
-    const later = Math.min(left, saveable(pool.child.births));
-    if (start >= age12) continue;
-    if (left > later) portions.push({ child: pool.child.id, days: left - later, deadline: age4, kind: "before4" });
-    if (later > 0) portions.push({ child: pool.child.id, days: later, deadline: age12, kind: "saved", from: age4 });
-  }
-  if (portions.length === 0) return [];
-  portions.sort((a, b) => a.deadline.getTime() - b.deadline.getTime());
+  const start = suggestedFrom(schedule, now);
+  const { portions } = portionsOf(schedule, pools, start, now);
+  // When all are used, there's still what's planned to show.
+  if (portions.length === 0 && months.length === 0) return [];
 
   const ids = new Set(plan.children.map((c) => c.id));
-  const goals = plan.goals.filter((g) => ids.has(g.child) && g.days > 0 && g.year >= start.getFullYear());
-  const years = [start.getFullYear(), portions.at(-1)!.deadline.getFullYear(), ...goals.map((g) => g.year), ...months.map((m) => m.year)];
+  const goals = plan.goals.filter((g) => portions.length > 0 && ids.has(g.child) && g.days > 0 && g.year >= start.getFullYear());
+  const years = [start.getFullYear(), ...portions.map((p) => p.deadline.getFullYear()), ...goals.map((g) => g.year), ...months.map((m) => m.year)];
   const [firstYear, lastYear] = [Math.min(...years), Math.max(...years)];
+  const plannedIn = (year: number) => months.reduce((n, m) => (m.year === year ? n + m.parents[0].days + m.parents[1].days : n), 0);
   const slots: MonthSlot[] = [];
   for (let year = start.getFullYear(); year <= lastYear; year++) {
     const inYear: MonthSlot[] = [];
@@ -665,7 +704,7 @@ export function suggestYears(schedule: Schedule, { pools, months }: Result, now 
       toDeduct -= deduct;
     }
   }
-  distribute(portions, slots, start, start.getFullYear(), lastYear);
+  distribute(portions, slots, plannedIn, start.getFullYear(), lastYear);
 
   const out: SuggestedYear[] = [];
   for (let year = firstYear; year <= lastYear; year++) {
@@ -685,16 +724,15 @@ function give(slot: MonthSlot, part: YearPart): void {
   slot.parts.push(part);
 }
 
-function distribute(portions: Portion[], slots: MonthSlot[], start: Date, firstYear: number, lastYear: number): void {
+function distribute(portions: Portion[], slots: MonthSlot[], plannedIn: (year: number) => number, firstYear: number, lastYear: number): void {
   // Days that can wait until a child is 12 don't go where another child still has some that can't.
   const latest4 = Math.max(0, ...portions.filter((p) => p.kind === "before4").map((p) => p.deadline.getTime()));
   for (const portion of portions) {
-    const from = portion.from && portion.from > start ? portion.from : start;
-    const until = portion.deadline;
-    const eligible = slots
-      .filter((s) => !s.fixed && !(portion.kind === "saved" && s.start.getTime() <= latest4))
-      .map((slot) => ({ slot, weight: daysBetween(slot.start > from ? slot.start : from, slot.end < until ? slot.end : until) }))
-      .filter((x) => x.weight > 0);
+    const { from, deadline: until } = portion;
+    const usable = slots.map((slot) => ({ slot, weight: timeFor(portion, slot) })).filter((x) => x.weight > 0);
+    const after = usable.filter((x) => portion.kind !== "saved" || x.slot.start.getTime() > latest4);
+    // With many years between the children, there may be no time after that.
+    const eligible = after.length > 0 ? after : usable;
     if (eligible.length === 0) continue;
     const weigh = (some: typeof eligible) => some.reduce((sum, x) => sum + x.weight, 0);
 
@@ -705,8 +743,8 @@ function distribute(portions: Portion[], slots: MonthSlot[], start: Date, firstY
     const forFull = fullYears.length > 0 ? Math.round((portion.days * weigh(full)) / weigh(eligible)) : 0;
 
     if (forFull > 0) {
-      // Whole years should end up equal, also with what other children have there.
-      const now = fullYears.map((y) => slots.reduce((sum, s) => (s.year === y ? sum + s.days : sum), 0));
+      // Whole years should end up equal, also with what's planned and what other children have there.
+      const now = fullYears.map((y) => slots.reduce((sum, s) => (s.year === y ? sum + s.days : sum), plannedIn(y)));
       const target = (forFull + now.reduce((a, b) => a + b, 0)) / fullYears.length;
       let amounts = now.map((n) => Math.max(0, target - n));
       const sum = amounts.reduce((a, b) => a + b, 0);
@@ -723,6 +761,42 @@ function distribute(portions: Portion[], slots: MonthSlot[], start: Date, firstY
     if (partial.length > 0 && forPartial > 0) {
       const amounts = roundKeepingSum(partial.map((x) => (forPartial * x.weight) / weigh(partial)));
       for (const [i, x] of partial.entries()) give(x.slot, { child: portion.child, days: amounts[i]!, kind: portion.kind });
+    }
+  }
+  earliestFirst(portions, slots);
+}
+
+/** How many days of a month a portion can be used on. */
+function timeFor(portion: Portion, slot: MonthSlot): number {
+  if (slot.fixed) return 0;
+  const { from, deadline } = portion;
+  return Math.max(0, daysBetween(slot.start > from ? slot.start : from, slot.end < deadline ? slot.end : addDays(deadline, -1)));
+}
+
+/**
+ * Keeps how many days each month has, but uses those that expire first. All
+ * still fit: there was a way, and taking the earliest deadline never closes it.
+ */
+function earliestFirst(portions: Portion[], slots: MonthSlot[]): void {
+  const left = new Map(portions.map((p) => [p, 0]));
+  for (const slot of slots) {
+    if (slot.fixed) continue;
+    for (const part of slot.parts) {
+      const portion = portions.find((p) => p.child === part.child && p.kind === part.kind)!;
+      left.set(portion, left.get(portion)! + part.days);
+    }
+  }
+  for (const slot of slots) {
+    if (slot.fixed) continue;
+    let room = slot.days;
+    slot.days = 0;
+    slot.parts = [];
+    for (const portion of portions) {
+      if (timeFor(portion, slot) === 0) continue;
+      const days = Math.min(room, left.get(portion)!);
+      give(slot, { child: portion.child, kind: portion.kind, days });
+      room -= days;
+      left.set(portion, left.get(portion)! - days);
     }
   }
 }

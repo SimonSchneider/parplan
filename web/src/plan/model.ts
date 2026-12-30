@@ -82,8 +82,10 @@ export function planData(store: Store, plan: string, taxTable: (parent: ParentRo
     return { name: row.name, salary: row.salary ?? 0, topups, taxTable: taxTable(row) };
   };
   const from = store.get("plan", plan)?.stateDate;
+  const fixedUntil = store.get("plan", plan)?.fixedUntil;
   const data: PlanData = {
     from: parseDate(from) && from,
+    fixedUntil: parseDate(fixedUntil) && fixedUntil,
     children,
     parents: [parent(0), parent(1)],
     periods: periodsOf(store, plan).map((r) => ({ parent: asPi(r.parent), child: r.child ?? "", start: r.start, end: r.end, daysPerWeek: r.daysPerWeek ?? 7, rest: asRest(r.rest) })),
