@@ -2,7 +2,7 @@
 // what they and the law say. See web/src/plan/rules.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculate, PARENTS, Schedule, stateAt, suggestYears, usualIncome, yearStats, type Child, type Period, type Pi, type PlanData, type Rest, type Result, type State } from "../src/plan/calc.ts";
+import { calculate, PARENTS, Schedule, stateAt, suggestYears, topupMonthsAt, usualIncome, yearStats, type Child, type Period, type Pi, type PlanData, type Rest, type Result, type State } from "../src/plan/calc.ts";
 import { addDays, holidays, isoWeek, parseDate, toYMD, weekRows } from "../src/plan/dates.ts";
 import { dailyRate, daysFor, maxSgi, saveable } from "../src/plan/rules.ts";
 import { tableNumber, taxOn, type TaxTable } from "../src/plan/tax.ts";
@@ -298,6 +298,18 @@ test("the employer's months before the date still count", () => {
   const parents: PlanData["parents"] = [{ name: "Kim", salary: 40_000, topups: [{ child: "ada", pct: 10, months: 2 }] }, plan().parents[1]];
   const r = calculate(counted("2027-03-01", state([28, 0], [0, 0]), { parents, periods: [period(0, "2027-02-01", "2027-04-30")] }));
   assert.deepEqual(r.months.map((m) => m.parents[0].topup), [4000, 4000, 0]);
+});
+
+test("months of top-up used before the month of the date can be given", () => {
+  const topup = { child: "ada", pct: 10, months: 3, used: 2 };
+  const parents: PlanData["parents"] = [{ name: "Kim", salary: 40_000, topups: [topup] }, plan().parents[1]];
+  // Records of one month only, but two are used. March is the third, though the date is in the middle of it.
+  const p = counted("2027-03-10", state([60, 0], [0, 0]), { parents, periods: [period(0, "2027-02-01", "2027-04-30")] });
+  const r = calculate(p);
+  assert.deepEqual(r.months.map((m) => m.parents[0].topup), [4000, 4000, 0]);
+  assert.deepEqual(["2027-02-20", "2027-03-31", "2027-04-01", "2027-06-01"].map((d) => topupMonthsAt(p, r.months, 0, topup, d)), [0, 2, 3, 3]);
+  // Without a date, only the records count.
+  assert.deepEqual(calculate({ ...p, from: undefined }).months.map((m) => m.parents[0].topup), [4000, 4000, 4000]);
 });
 
 test("nothing breaks without any children or dates", () => {

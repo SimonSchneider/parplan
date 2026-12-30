@@ -78,7 +78,7 @@ export function planData(store: Store, plan: string, taxTable: (parent: ParentRo
   const known = new Set(children.map((c) => c.id));
   const parent = (pi: Pi): Parent => {
     const row = parentOf(store, plan, pi);
-    const topups = topupsOf(store, plan, pi).map((t) => ({ child: t.child ?? "", pct: t.pct ?? 0, months: t.months ?? 0 }));
+    const topups = topupsOf(store, plan, pi).map((t) => ({ id: t.id, child: t.child ?? "", pct: t.pct ?? 0, months: t.months ?? 0, used: t.stateMonths ?? undefined }));
     return { name: row.name, salary: row.salary ?? 0, topups, taxTable: taxTable(row) };
   };
   const from = store.get("plan", plan)?.stateDate;
@@ -104,9 +104,13 @@ export function planData(store: Store, plan: string, taxTable: (parent: ParentRo
   return data;
 }
 
-/** Counts the days from a date on, with what was used of each child's days before it. */
-export function saveState(store: Store, plan: string, date: string, states: Map<string, State>): void {
+/** Counts from a date on, with what was used before it: of each child's days, and the months of each top-up by its id. */
+export function saveState(store: Store, plan: string, date: string, states: Map<string, State>, topups: Map<string, number>): void {
   store.batch(() => {
+    for (const row of store.all("topup", plan)) {
+      const months = topups.get(row.id);
+      if (months !== undefined && row.stateMonths !== months) store.update(row, { stateMonths: months });
+    }
     for (const child of childrenOf(store, plan)) {
       const state = states.get(child.id);
       if (!state) continue;

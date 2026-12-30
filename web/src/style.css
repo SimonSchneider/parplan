@@ -401,6 +401,10 @@ select:disabled {
   gap: 0 0.75rem;
 }
 
+.pair.hinted {
+  align-items: start;
+}
+
 .error {
   margin: 0.75rem 0;
   color: var(--danger);

@@ -109,6 +109,9 @@ var Types = []Type{
 		{Name: "child", Kind: Ref},
 		{Name: "pct", Kind: Number},
 		{Name: "months", Kind: Number},
+		// Months with top-up before the month of the plan's stateDate. Null
+		// counts them from the leave in the plan.
+		{Name: "stateMonths", Kind: Number},
 		{Name: "createdAt", Kind: Number},
 	}},
 	// A period in which a parent takes so many days a week for a child.
