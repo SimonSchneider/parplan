@@ -121,6 +121,9 @@ var Types = []Type{
 		{Name: "start", Kind: String, Max: 10},
 		{Name: "end", Kind: String, Max: 10},
 		{Name: "daysPerWeek", Kind: Number},
+		// What the parent does on the other weekdays: "work", "home", or "" for
+		// at home until the child starts preschool.
+		{Name: "rest", Kind: String, Max: 10},
 		{Name: "createdAt", Kind: Number},
 	}},
 	// How many of the remaining days to take in a year.
@@ -138,6 +141,7 @@ var Types = []Type{
 		{Name: "parent", Kind: Number},
 		{Name: "vacation", Kind: Bool},
 		{Name: "leave", Kind: String, Max: 64}, // "" to go by the rules, "off", or the id of a child
+		{Name: "rest", Kind: String, Max: 10},  // "" to go by the rules, "work" or "home", on a weekday without leave
 	}},
 }
 

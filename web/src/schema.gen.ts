@@ -44,6 +44,7 @@ export interface Types {
     start: string;
     end: string;
     daysPerWeek: number | null;
+    rest: string;
     createdAt: number | null;
   };
   yearGoal: {
@@ -57,6 +58,7 @@ export interface Types {
     parent: number | null;
     vacation: boolean;
     leave: string;
+    rest: string;
   };
 }
 
@@ -70,9 +72,9 @@ export const defaults: { [T in TypeName]: Types[T] } = {
   parent: { parent: null, name: "", salary: null, kommun: "", forsamling: "", churchTax: false },
   child: { name: "", birthDate: "", births: null, preschoolDate: "", usedSjuk0: null, usedLagsta0: null, usedSjuk1: null, usedLagsta1: null, stateSjuk0: null, stateLagsta0: null, stateSjuk1: null, stateLagsta1: null, stateDouble: null, stateSince4: null, createdAt: null },
   topup: { parent: null, child: null, pct: null, months: null, stateMonths: null, createdAt: null },
-  rule: { parent: null, child: null, start: "", end: "", daysPerWeek: null, createdAt: null },
+  rule: { parent: null, child: null, start: "", end: "", daysPerWeek: null, rest: "", createdAt: null },
   yearGoal: { child: null, year: null, days: null, createdAt: null },
-  day: { date: "", parent: null, vacation: false, leave: "" },
+  day: { date: "", parent: null, vacation: false, leave: "", rest: "" },
 };
 
 /** Longest value the server accepts, for use as an input's maxLength. */
@@ -81,7 +83,7 @@ export const maxLength = {
   parent: { name: 100, kommun: 100, forsamling: 100 },
   child: { name: 100, birthDate: 10, preschoolDate: 10 },
   topup: { },
-  rule: { start: 10, end: 10 },
+  rule: { start: 10, end: 10, rest: 10 },
   yearGoal: { },
-  day: { date: 10, leave: 64 },
+  day: { date: 10, leave: 64, rest: 10 },
 } as const;

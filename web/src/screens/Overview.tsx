@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
-import { both, genitive, PARENTS, Schedule, swedishDate, type Issue, type PlanData } from "../plan/calc.ts";
+import { both, genitive, PARENTS, Schedule, swedishDate, type Issue, type PlanData, type Rest } from "../plan/calc.ts";
 import { addDays, addMonths, addYears, daysBetween, monthName, parseDate, toYMD } from "../plan/dates.ts";
-import { asPi, childrenOf, hasOwnLeave, periodsOf, type PeriodFields } from "../plan/model.ts";
+import { asPi, asRest, childrenOf, hasOwnLeave, periodsOf, type PeriodFields } from "../plan/model.ts";
 import type { Row } from "../sync/store.ts";
 import { useApp } from "../ui/context.tsx";
 import { Link } from "../ui/router.tsx";
@@ -27,7 +27,10 @@ export function Overview({ plan }: { plan: PlanView }) {
             {names.has(p.child ?? "") ? ` med ${names.get(p.child!)}` : " – välj barn"}
           </strong>
           <span>{dates(p.start, p.end)}</span>
-          <span>{perWeek(p.daysPerWeek ?? 7)}</span>
+          <span>
+            {perWeek(p.daysPerWeek ?? 7)}
+            {(p.daysPerWeek ?? 7) < 5 && <small>{restText[restOf(data, p)]}</small>}
+          </span>
         </button>
       </li>
     );
@@ -99,6 +102,14 @@ export function Overview({ plan }: { plan: PlanView }) {
     </div>
   );
 }
+
+/** What a period says about the weekdays without föräldrapenning. */
+function restOf({ children }: PlanData, period: PeriodFields): Rest | "both" {
+  const preschool = children.find((c) => c.id === period.child)?.preschoolDate;
+  return asRest(period.rest) ?? (!parseDate(preschool) || preschool! > period.end ? "home" : preschool! <= period.start ? "work" : "both");
+}
+
+const restText = { work: "Jobbar övriga vardagar", home: "Hemma övriga vardagar", both: "Hemma övriga vardagar, jobbar från förskolestarten" };
 
 const perWeek = (n: number) => (n === 7 ? "Alla dagar i veckan" : `${count(n, "dag", "dagar")} i veckan`);
 
@@ -240,7 +251,9 @@ function PeriodSheet({ plan, period, onClose }: { plan: PlanView; period: Row<"r
     if (end < start) return setError("Sista dagen är före den första.");
     if (daysBetween(start, end) > 13 * 366) return setError("Perioden är för lång.");
     const { parent, child, daysPerWeek } = draft;
-    const fields = { parent, child, start: draft.start, end: draft.end, daysPerWeek };
+    // With five days or more there are no other weekdays.
+    const rest = (daysPerWeek ?? 7) < 5 ? draft.rest : "";
+    const fields = { parent, child, start: draft.start, end: draft.end, daysPerWeek, rest };
     if (period) {
       // Only what changed, so that someone else's change to the rest survives.
       const changed = Object.fromEntries(Object.entries(fields).filter(([name, value]) => period[name as keyof PeriodFields] !== value));
@@ -292,8 +305,20 @@ function PeriodSheet({ plan, period, onClose }: { plan: PlanView; period: Row<"r
         <div class="field">
           <span>Dagar med föräldrapenning i veckan</span>
           <Segments label="Dagar i veckan" value={draft.daysPerWeek ?? 7} onChange={(daysPerWeek) => change({ daysPerWeek })} options={[1, 2, 3, 4, 5, 6, 7].map((n) => ({ value: n, label: `${n}` }))} />
-          <small>{weekHint(plan, draft)}</small>
+          {(draft.daysPerWeek ?? 7) >= 5 && <small>{weekHint(plan, draft)}</small>}
         </div>
+        {(draft.daysPerWeek ?? 7) < 5 && (
+          <div class="field">
+            <span>Övriga vardagar</span>
+            <Segments
+              label="Övriga vardagar"
+              value={restOf(data, draft)}
+              onChange={(rest) => change({ rest: rest === "both" ? "" : rest })}
+              options={[{ value: "work", label: "Jobbar" }, { value: "home", label: "Hemma" }, ...(restOf(data, { ...draft, rest: "" }) === "both" ? [{ value: "both" as const, label: "Hemma till förskolan" }] : [])]}
+            />
+            <small>{weekHint(plan, draft)}</small>
+          </div>
+        )}
         {error && (
           <p class="error" role="alert">
             {error}
@@ -329,6 +354,7 @@ function suggestion({ store, row, data }: PlanView): PeriodFields {
     start: from ? toYMD(from) : "",
     end: from ? toYMD(addDays(addMonths(from, 6), -1)) : "",
     daysPerWeek: last?.daysPerWeek ?? 5,
+    rest: "",
   };
 }
 
@@ -346,6 +372,7 @@ function weekHint({ data }: PlanView, draft: PeriodFields): string {
   const end = parseDate(draft.end);
   if (n > 5) return n === 7 ? "Måndag till söndag. Ger mest pengar per vecka, men dagarna tar slut fortare." : "Måndag till lördag.";
   if (n === 5) return "Måndag till fredag. Skyddar SGI:n även efter 1-årsdagen.";
-  if (born && end && end > addYears(born, 1)) return `Efter ${genitive(child!.name)} 1-årsdag behövs 5 dagar i veckan för att skydda SGI:n, om man inte jobbar resten.`;
-  return "Under barnets första år är SGI:n skyddad ändå.";
+  if (restOf(data, draft) === "work") return "Lön för de dagarna. Jobb och föräldrapenning skyddar SGI:n tillsammans.";
+  if (born && end && end > addYears(born, 1)) return `Ingen lön eller ersättning de dagarna. Efter ${genitive(child!.name)} 1-årsdag behövs 5 dagar i veckan för att skydda SGI:n, om man inte jobbar resten.`;
+  return "Ingen lön eller ersättning de dagarna. Under barnets första år är SGI:n skyddad ändå.";
 }
