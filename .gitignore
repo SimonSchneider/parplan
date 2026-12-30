@@ -1,2 +1,14 @@
-.rodney/
-.cursor/
+/parplan
+/data/
+*.db
+*.db-shm
+*.db-wal
+node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+/test-results/
+/playwright-report/
+.env
+.DS_Store
+/cloudflare/build/
+.wrangler/
