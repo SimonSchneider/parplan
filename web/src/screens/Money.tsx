@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { both, PARENTS, swedishDate, usualIncome, type Month, type ParentMonth, type Pi } from "../plan/calc.ts";
+import { both, monthCounts, PARENTS, swedishDate, usualIncome, type Month, type ParentMonth, type Pi } from "../plan/calc.ts";
 import { monthName } from "../plan/dates.ts";
 import { dailyRate, LAST_KNOWN_YEAR } from "../plan/rules.ts";
 import { taxData } from "../plan/tax.ts";
@@ -13,10 +13,8 @@ export function Money({ plan }: { plan: PlanView }) {
   const [open, setOpen] = useState<string>();
   const family = `/plans/${row.id}/family`;
   const noSalary = PARENTS.filter((pi) => data.parents[pi].salary <= 0);
-  // The month that the count starts in is shown whole.
-  const counts = (m: Month) => !data.from || `${m.year}-${String(m.month).padStart(2, "0")}` >= data.from.slice(0, 7);
-  const months = result.months.filter(counts);
-  const past = result.months.filter((m) => !counts(m));
+  const months = result.months.filter((m) => monthCounts(data, m));
+  const past = result.months.filter((m) => !monthCounts(data, m));
   if (months.length === 0) return <p class="empty">Lägg till en period under Plan, så visas inkomsten månad för månad här.</p>;
   const net = data.parents.every((p) => p.taxTable);
   const of = (p: ParentMonth) => (net ? p.net! : p.gross);

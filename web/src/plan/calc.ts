@@ -37,10 +37,20 @@ export interface Child {
   state?: State;
 }
 
+/** What an employer pays on top, for the first months with leave for a child. */
+export interface Topup {
+  id?: string;
+  child: string;
+  pct: number;
+  months: number;
+  /** Months used before the one in which the plan starts to count. Without it, they're counted from the records. */
+  used?: number | undefined;
+}
+
 export interface Parent {
   name: string;
   salary: number;
-  topups: { child: string; pct: number; months: number }[];
+  topups: Topup[];
   /** For the income after tax, if it's known. */
   taxTable?: TaxTable | undefined;
 }
@@ -282,6 +292,22 @@ export function stateAt(plan: PlanData, date: string): Map<string, State> {
   return new Map([...pools].map(([id, pool]) => [id, pool.state]));
 }
 
+/** How many months of a top-up are used before the month of a date. */
+export function topupMonthsAt(plan: PlanData, months: Month[], pi: Pi, topup: Topup, date: string): number {
+  const counted = countsFrom(plan, topup);
+  const from = counted !== undefined && counted <= date.slice(0, 7) ? counted : "";
+  const since = months.filter((m) => monthOf(m) >= from && monthOf(m) < date.slice(0, 7) && m.parents[pi].byChild[topup.child]).length;
+  return Math.min(topup.months, since + (from ? topup.used! : 0));
+}
+
+const monthOf = (m: { year: number; month: number }): string => `${m.year}-${String(m.month).padStart(2, "0")}`;
+
+/** Whether a month is at or after the start of the count. The month that it starts in is shown whole. */
+export const monthCounts = (plan: PlanData, m: { year: number; month: number }): boolean => !plan.from || monthOf(m) >= plan.from.slice(0, 7);
+
+/** The month from which the months of a top-up come on top of those that are known to be used. */
+const countsFrom = (plan: PlanData, topup: Topup): string | undefined => (topup.used === undefined ? undefined : plan.from?.slice(0, 7));
+
 export interface ParentMonth {
   /** Days with föräldrapenning. */
   days: number;
@@ -322,7 +348,6 @@ export function calculate(plan: PlanData, schedule = new Schedule(plan)): Result
   const records: Pools = new Map(from ? plan.children.map((c) => [c.id, new Pool(c)]) : []);
   const refused = new Map<string, { pi: Pi; pool: Pool; why: Refusal; dates: string[] }>();
   const months: Month[] = [];
-  const topupMonths: Both<Record<string, number>> = [{}, {}];
   const dates = PARENTS.flatMap((pi) => [...schedule.days[pi], ...plan.vacation[pi]]).filter((d) => parseDate(d)).sort();
   const [first, last] = [parseDate(dates[0]), parseDate(dates.at(-1))];
   if (first && last) {
@@ -354,24 +379,25 @@ export function calculate(plan: PlanData, schedule = new Schedule(plan)): Result
           else refused.set(key, { pi, pool, why: got, dates: [date] });
         }
       }
-      const year = start.getFullYear();
-      months.push({ year, month: start.getMonth() + 1, parents: both((pi) => income(plan.parents[pi], year, byChild[pi], unpaid[pi], workdays[pi] / allWorkdays, topupMonths[pi])) });
+      const [year, month] = [start.getFullYear(), start.getMonth() + 1];
+      const day = `${monthOf({ year, month })}-01`;
+      const topups = both((pi) => plan.parents[pi].topups.filter((t) => byChild[pi][t.child] && topupMonthsAt(plan, months, pi, t, day) < t.months));
+      months.push({ year, month, parents: both((pi) => income(plan.parents[pi], year, byChild[pi], unpaid[pi], workdays[pi] / allWorkdays, topups[pi])) });
     }
   }
   return { months, pools: [...pools.values()], issues: findIssues(schedule, [...pools.values()], [...refused.values()]) };
 }
 
-function income(parent: Parent, year: number, byChild: Record<string, Days>, unpaid: number, working: number, topupMonths: Record<string, number>): ParentMonth {
+function income(parent: Parent, year: number, byChild: Record<string, Days>, unpaid: number, working: number, topups: Topup[]): ParentMonth {
   let days = 0;
   let benefit = 0;
-  for (const [child, { sjuk, lagsta }] of Object.entries(byChild)) {
+  for (const { sjuk, lagsta } of Object.values(byChild)) {
     days += sjuk + lagsta;
     benefit += sjuk * dailyRate(parent.salary, year) + lagsta * LAGSTA;
-    topupMonths[child] = (topupMonths[child] ?? 0) + 1;
   }
   const salary = parent.salary * working;
   let topup = 0;
-  for (const t of parent.topups) if (byChild[t.child] && topupMonths[t.child]! <= t.months) topup += (parent.salary - salary) * (t.pct / 100);
+  for (const t of topups) topup += (parent.salary - salary) * (t.pct / 100);
   const gross = benefit + salary + topup;
   return { days, unpaid, benefit, salary, topup, gross, net: parent.taxTable && gross - taxOn(salary + topup, benefit, parent.taxTable), byChild };
 }
