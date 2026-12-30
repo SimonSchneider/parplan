@@ -55,6 +55,7 @@ Decisions that aren't law:
 - Swedish, with `sv-SE` dates and numbers. Say "föräldrapenning" and "lägstanivå" as Försäkringskassan does, and explain the rest.
 - Every screen works on a phone and with a mouse, in light and dark.
 - Each parent has a color (`--p0`, `--p1`), checked for color blindness. Always name them next to it.
+- Where days are divided between children, each child has a color too (`--c0` to `--c2`), and the pattern says why the days are there.
 - Deleting something small offers "Ångra". Ask first only when it can't be undone.
 - The app is served from its own copy, so a new version comes in the background (`updates.ts`). An untouched screen loads it by itself, and otherwise a banner offers it.
 - Dates are local days, `YYYY-MM-DD`. Don't use `toISOString` for them.
