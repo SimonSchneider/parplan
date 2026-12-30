@@ -65,6 +65,20 @@ test("a plan counts from what was used on a date", async ({ page }) => {
   await expect(sheet).toBeHidden();
   await expect(page.getByRole("region", { name: "Nuläge" }).getByRole("row", { name: /^Sjukpenningnivå/ })).toContainText(/70.*12/);
 
+  // An employer's top-up has months of its own.
+  await tab("Familj").click();
+  await page.getByRole("region", { name: "Kim", exact: true }).getByRole("button", { name: "Lägg till" }).click();
+  await tab("Dagar").click();
+  await page.getByRole("button", { name: "Ändra" }).click();
+  await expect(sheet.getByLabel("Kim, föräldralön 10 %")).toHaveValue("2"); // January and February
+  await sheet.getByLabel("Kim, föräldralön 10 %").fill("6");
+  await sheet.getByRole("button", { name: "Spara" }).click();
+  await expect(page.getByRole("region", { name: "Nuläge" }).getByRole("row", { name: /^Föräldralön/ })).toContainText("6");
+  await tab("Inkomst").click();
+  await page.getByRole("button", { name: /^mar/ }).click();
+  await expect(page.getByRole("row", { name: /^Dagar med/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /^Föräldralön/ })).toBeHidden(); // all six are used
+
   // 21 days of March are left to count.
   await tab("Plan").click();
   await expect(page.locator(".tiles strong")).toHaveText(["21", "0", `${480 - 70 - 12 - 21}`]);

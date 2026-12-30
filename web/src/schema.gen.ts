@@ -35,6 +35,7 @@ export interface Types {
     child: string | null;
     pct: number | null;
     months: number | null;
+    stateMonths: number | null;
     createdAt: number | null;
   };
   rule: {
@@ -68,7 +69,7 @@ export const defaults: { [T in TypeName]: Types[T] } = {
   plan: { name: "", stateDate: "" },
   parent: { parent: null, name: "", salary: null, kommun: "", forsamling: "", churchTax: false },
   child: { name: "", birthDate: "", births: null, preschoolDate: "", usedSjuk0: null, usedLagsta0: null, usedSjuk1: null, usedLagsta1: null, stateSjuk0: null, stateLagsta0: null, stateSjuk1: null, stateLagsta1: null, stateDouble: null, stateSince4: null, createdAt: null },
-  topup: { parent: null, child: null, pct: null, months: null, createdAt: null },
+  topup: { parent: null, child: null, pct: null, months: null, stateMonths: null, createdAt: null },
   rule: { parent: null, child: null, start: "", end: "", daysPerWeek: null, createdAt: null },
   yearGoal: { child: null, year: null, days: null, createdAt: null },
   day: { date: "", parent: null, vacation: false, leave: "" },

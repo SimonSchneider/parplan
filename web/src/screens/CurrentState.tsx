@@ -1,9 +1,10 @@
 import { useState } from "preact/hooks";
-import { PARENTS, stateAt, swedishDate, type Child, type State } from "../plan/calc.ts";
+import { PARENTS, stateAt, swedishDate, topupMonthsAt, type Child, type Pi, type State } from "../plan/calc.ts";
 import { addYears, parseDate, toYMD } from "../plan/dates.ts";
 import { saveState } from "../plan/model.ts";
 import { daysFor, DOUBLE_DAYS, reservedFor, SAVE_UNTIL_AGE, saveable } from "../plan/rules.ts";
 import { useApp } from "../ui/context.tsx";
+import { Link } from "../ui/router.tsx";
 import { Icon, parseNumber, Sheet } from "../ui/widgets.tsx";
 import type { PlanView } from "./usePlan.ts";
 
@@ -51,6 +52,18 @@ export function CurrentState({ plan }: { plan: PlanView }) {
                   </tr>
                 )),
               )}
+              {data.children
+                .filter((c) => PARENTS.some((pi) => topupsFor(plan, pi, c).length > 0))
+                .map((c) => (
+                  <tr key={`${c.id}topup`}>
+                    <th>
+                      {data.children.length > 1 && `${c.name}: `}Föräldralön <small>månader före {monthBefore(from)}</small>
+                    </th>
+                    {PARENTS.map((pi) => (
+                      <td key={pi}>{topupsFor(plan, pi, c).map((t) => topupMonthsAt(data, plan.result.months, pi, t, from)).join(" + ") || "–"}</td>
+                    ))}
+                  </tr>
+                ))}
             </tbody>
           </table>
         </>
@@ -61,6 +74,13 @@ export function CurrentState({ plan }: { plan: PlanView }) {
     </section>
   );
 }
+
+const topupsFor = ({ data }: PlanView, pi: Pi, child: Child) => data.parents[pi].topups.filter((t) => t.child === child.id);
+
+/** Top-ups go by whole months, so the one with the date in it isn't used yet. */
+const monthBefore = (date: string): string => parseDate(date)!.toLocaleDateString("sv-SE", { month: "long", year: "numeric" });
+
+const MOST_MONTHS = 36;
 
 interface Count {
   label: string;
@@ -96,19 +116,49 @@ function StateSheet({ plan, onClose }: { plan: PlanView; onClose: () => void }) 
   const valid = parseDate(date) !== undefined;
   const states = valid ? stateAt(data, date) : new Map<string, State>();
   const names = data.parents.map((p) => p.name);
+  const topupCounts = (child: Child) =>
+    PARENTS.flatMap((pi) =>
+      topupsFor(plan, pi, child).map((t) => ({ id: t.id!, label: `${names[pi]}, föräldralön ${t.pct} %`, hint: `Månader före ${monthBefore(date)}, av högst ${t.months}`, value: topupMonthsAt(data, plan.result.months, pi, t, date) })),
+    );
+  const read = (key: string, max: number, otherwise: number): number | undefined => {
+    const text = typed[key];
+    if (text === undefined) return otherwise;
+    const n = text.trim() === "" ? 0 : parseNumber(text);
+    return n === undefined || n < 0 || n > max ? undefined : n;
+  };
+  const input = (key: string, label: string, value: number, hint?: string) => (
+    <label class="field" key={key}>
+      <span>{label}</span>
+      <input
+        inputMode="numeric"
+        autocomplete="off"
+        value={typed[key] ?? `${value}`}
+        onInput={(e) => {
+          setTyped({ ...typed, [key]: e.currentTarget.value });
+          setError(undefined);
+        }}
+      />
+      {hint && <small>{hint}</small>}
+    </label>
+  );
   const save = () => {
     if (!valid) return setError("Ange vilket datum det gäller.");
+    const topups = new Map<string, number>();
     for (const child of data.children) {
+      const refuse = (label: string, max: number) => setError(`${child.name}, ${label}: ange ett antal från 0 till ${max}.`);
       const state = states.get(child.id)!;
       for (const c of countsOf(child, state, date, names).flat()) {
-        const text = typed[`${child.id} ${c.label}`];
-        if (text === undefined) continue;
-        const n = text.trim() === "" ? 0 : parseNumber(text);
-        if (n === undefined || n < 0 || n > c.max) return setError(`${child.name}, ${c.label}: ange ett antal från 0 till ${c.max}.`);
+        const n = read(`${child.id} ${c.label}`, c.max, c.value);
+        if (n === undefined) return refuse(c.label, c.max);
         c.set(state, n);
       }
+      for (const t of topupCounts(child)) {
+        const n = read(t.id, MOST_MONTHS, t.value);
+        if (n === undefined) return refuse(t.label, MOST_MONTHS);
+        topups.set(t.id, n);
+      }
     }
-    saveState(store, row.id, date, states);
+    saveState(store, row.id, date, states, topups);
     onClose();
   };
   const remove = () => {
@@ -145,30 +195,20 @@ function StateSheet({ plan, onClose }: { plan: PlanView; onClose: () => void }) 
                 <legend>{child.name}</legend>
                 {countsOf(child, state, date, names).map((pair) => (
                   <div class="pair" key={pair[0]!.label}>
-                    {pair.map((c) => {
-                      const key = `${child.id} ${c.label}`;
-                      return (
-                        <label class="field" key={key}>
-                          <span>{c.label}</span>
-                          <input
-                            inputMode="numeric"
-                            autocomplete="off"
-                            value={typed[key] ?? `${c.value}`}
-                            onInput={(e) => {
-                              setTyped({ ...typed, [key]: e.currentTarget.value });
-                              setError(undefined);
-                            }}
-                          />
-                        </label>
-                      );
-                    })}
+                    {pair.map((c) => input(`${child.id} ${c.label}`, c.label, c.value))}
                   </div>
                 ))}
+                {topupCounts(child).length > 0 && <div class="pair hinted">{topupCounts(child).map((t) => input(t.id, t.label, t.value, t.hint))}</div>}
               </fieldset>
             )
           );
         })}
         {data.children.some((c) => c.births <= 1) && <p class="hint">Dubbeldagar är dagar då ni båda fick föräldrapenning för samma barn. Räkna varje sådan dag en gång här, och hos var och en ovanför.</p>}
+        {data.children.length > 0 && !data.parents.some((p) => p.topups.length > 0) && (
+          <p class="hint">
+            Får någon av er föräldralön från arbetsgivaren? Lägg till den under <Link href={`/plans/${row.id}/family`}>Familj</Link> först, så kan ni ange hur många månader som är använda.
+          </p>
+        )}
         {error && (
           <p class="error" role="alert">
             {error}
