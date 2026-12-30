@@ -47,7 +47,8 @@ Decisions that aren't law:
 - The better paid days are used first, and days pass between the parents as needed.
 - Salary goes down by workday. Whether the workdays without föräldrapenning in a period are work or at home is up to the period (`rest`), and a day in the calendar can say otherwise. If neither does, they are at home until the child starts preschool.
 - Net income uses column 1 of the tax table for salary and column 5 for föräldrapenning, on the sum of the two.
-- Days that are left are spread evenly over the years until they run out, except for the years with a goal (`yearGoal`). Days that can't be kept past the 4th birthday go before it.
+- Days that are left are spread evenly over the years until they run out, except for the years with a goal (`yearGoal`). Days that can't be kept past the 4th birthday go before it, and between children, the days that expire first are used first.
+- The suggestion starts after the last leave, or after the plan's `fixedUntil`. Leave after that date still counts as planned. Unlike `stateDate`, it changes nothing but the suggestion.
 - What isn't covered is listed at the end of `Rules.tsx`.
 
 ## The app

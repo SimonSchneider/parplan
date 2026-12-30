@@ -104,6 +104,20 @@ test("the days per year show what they're for", async ({ page }) => {
   await expect(year(2027)).toContainText("Ada, i planen: 240");
   await expect(year(2031)).toContainText("Ada fyller 4 i januari");
   await expect(year(2035)).toContainText("Ada, förslag efter 4 år: 12");
+
+  // The plan can be fixed for longer, until there's no time for some days.
+  await expect(year(2028)).toContainText("förslag");
+  const until = page.getByLabel("Planen är klar till och med");
+  await until.fill("2028-12-31");
+  await until.press("Enter");
+  await expect(page.getByText("Förslaget börjar 1 jan. 2029")).toBeVisible();
+  await expect(year(2028)).toHaveCount(0);
+  await until.fill("2031-01-31");
+  await until.press("Enter");
+  await expect(page.getByText("144 dagar för Ada hinner inte tas ut")).toBeVisible();
+  await page.getByRole("button", { name: "Ta bort datumet" }).click();
+  await expect(year(2028)).toContainText("förslag");
+  await expect(page.getByText("hinner inte tas ut")).toBeHidden();
 });
 
 test("days change in the calendar by tapping, by week and by dragging", async ({ page }) => {

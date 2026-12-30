@@ -4,6 +4,7 @@ export interface Types {
   plan: {
     name: string;
     stateDate: string;
+    fixedUntil: string;
   };
   parent: {
     parent: number | null;
@@ -68,7 +69,7 @@ export type RootTypeName = | "plan";
 
 /** Values of fields that were never written, or were set to null. */
 export const defaults: { [T in TypeName]: Types[T] } = {
-  plan: { name: "", stateDate: "" },
+  plan: { name: "", stateDate: "", fixedUntil: "" },
   parent: { parent: null, name: "", salary: null, kommun: "", forsamling: "", churchTax: false },
   child: { name: "", birthDate: "", births: null, preschoolDate: "", usedSjuk0: null, usedLagsta0: null, usedSjuk1: null, usedLagsta1: null, stateSjuk0: null, stateLagsta0: null, stateSjuk1: null, stateLagsta1: null, stateDouble: null, stateSince4: null, createdAt: null },
   topup: { parent: null, child: null, pct: null, months: null, stateMonths: null, createdAt: null },
@@ -79,7 +80,7 @@ export const defaults: { [T in TypeName]: Types[T] } = {
 
 /** Longest value the server accepts, for use as an input's maxLength. */
 export const maxLength = {
-  plan: { name: 100, stateDate: 10 },
+  plan: { name: 100, stateDate: 10, fixedUntil: 10 },
   parent: { name: 100, kommun: 100, forsamling: 100 },
   child: { name: 100, birthDate: 10, preschoolDate: 10 },
   topup: { },

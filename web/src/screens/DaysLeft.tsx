@@ -1,10 +1,10 @@
 import { useState } from "preact/hooks";
-import { genitive, PARENTS, suggestYears, vacationYears, type Child, type Pool, type SuggestedYear, type YearPart, type YearPartKind } from "../plan/calc.ts";
-import { addYears, isPlanYear, parseDate } from "../plan/dates.ts";
+import { genitive, lateDays, PARENTS, suggestedFrom, suggestYears, swedishDate, vacationYears, type Child, type Pool, type SuggestedYear, type YearPart, type YearPartKind } from "../plan/calc.ts";
+import { addDays, addYears, isPlanYear, parseDate, toYMD } from "../plan/dates.ts";
 import { goalsOf } from "../plan/model.ts";
 import { dailyRate, LAGSTA, LAST_AGE, SAVE_UNTIL_AGE, saveable } from "../plan/rules.ts";
 import { useApp } from "../ui/context.tsx";
-import { count, formatNumber, Icon, NumberField, Sheet } from "../ui/widgets.tsx";
+import { count, formatNumber, Icon, NumberField, Sheet, TextField } from "../ui/widgets.tsx";
 import { CurrentState } from "./CurrentState.tsx";
 import type { PlanView } from "./usePlan.ts";
 
@@ -29,7 +29,8 @@ export function DaysLeft({ plan }: { plan: PlanView }) {
       <div>
         <section>
           <h2>Dagar per år</h2>
-          <p class="hint lead">Det som finns i planen, och ett förslag på hur resten kan spridas jämnt innan dagarna går ut.</p>
+          <p class="hint lead">Det som finns i planen, och ett förslag på hur resten kan spridas jämnt. De dagar som går ut först föreslås först.</p>
+          <FixedUntil plan={plan} />
           <Split years={years} plan={plan} />
           <ul class="bars years">
             {years.map((y) => (
@@ -52,7 +53,9 @@ export function DaysLeft({ plan }: { plan: PlanView }) {
               <li key={g.id}>
                 <span>
                   {g.year}: {count(g.days ?? 0, "dag", "dagar")}
-                  <small>{names.get(g.child ?? "") ?? "Barnet är borttaget"}</small>
+                  <small>{names.get(g.child ?? "") ?? "Barnet är borttaget"}
+                    {data.fixedUntil && (g.year ?? 0) < suggestedFrom(schedule).getFullYear() && ". Räknas inte, eftersom förslaget börjar senare."}
+                  </small>
                 </span>
                 {plan.canEdit && (
                   <button
@@ -75,6 +78,54 @@ export function DaysLeft({ plan }: { plan: PlanView }) {
       </div>
       {adding && <GoalSheet plan={plan} onClose={() => setAdding(false)} />}
     </div>
+  );
+}
+
+/** Until when the plan is settled, which is when the suggestion takes over. */
+function FixedUntil({ plan }: { plan: PlanView }) {
+  const { store, row, schedule, result, data, canEdit } = plan;
+  const { toast } = useApp();
+  const { fixedUntil } = data;
+  const from = toYMD(suggestedFrom(schedule));
+  const hint = !fixedUntil
+    ? `Utan datum läggs förslaget efter den sista lediga dagen i planen, från ${swedishDate(from)}.`
+    : from === toYMD(addDays(parseDate(fixedUntil)!, 1))
+      ? `Förslaget börjar ${swedishDate(from)}. Det ni har planerat senare än så räknas ändå som planerat.`
+      : `Förslaget börjar ${swedishDate(from)}, eftersom det inte lägger dagar före ${data.from === from ? "nuläget" : "i dag"}.`;
+  return (
+    <>
+      <div class="fixed-until">
+        <TextField label="Planen är klar till och med" type="date" value={fixedUntil ?? ""} disabled={!canEdit} onSave={(date) => (date === "" || parseDate(date)) && store.update(row, { fixedUntil: date })} />
+        {fixedUntil && canEdit && (
+          <button
+            type="button"
+            class="small"
+            onClick={() => {
+              store.update(row, { fixedUntil: "" });
+              toast({ text: "Datumet är borttaget", action: { label: "Ångra", run: () => store.update(row, { fixedUntil }) } });
+            }}
+          >
+            Ta bort datumet
+          </button>
+        )}
+      </div>
+      <p class="hint">{hint}</p>
+      <ul class="issues">
+        {lateDays(schedule, result).map(({ child, days, age, deadline }) => (
+          <li key={`${child.id} ${age}`} class="warn">
+            <Icon name="alert" />
+            <div>
+              <strong>
+                {count(days, "dag", "dagar")} för {child.name} hinner inte tas ut
+              </strong>
+              <p>
+                {child.name} fyller {age} den {swedishDate(toYMD(deadline))}. {age === SAVE_UNTIL_AGE ? `Då får högst ${saveable(child.births)} dagar vara kvar, och resten försvinner.` : "Därefter kan inga dagar tas ut."} Välj ett tidigare datum, eller planera in dagarna.
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -146,7 +197,7 @@ function Split({ years, plan }: { years: SuggestedYear[]; plan: PlanView }) {
           {
             kind: "saved",
             label: `Förslag därefter, till ${monthOf(addYears(born, LAST_AGE))}`,
-            why: last && last.birthDate > c.birthDate ? `Väntar till ${genitive(last.name)} 4-årsdag, eftersom ${last.name} har dagar som måste tas ut före den.` : `Sprids jämnt tills ${c.name} fyller ${LAST_AGE}.`,
+            why: last && last.birthDate > c.birthDate ? `Väntar till ${genitive(last.name)} 4-årsdag, eftersom ${last.name} har dagar som måste tas ut före den.` : `Kan tas ut tills ${c.name} fyller ${LAST_AGE}.`,
           },
         ];
         return (

@@ -72,6 +72,9 @@ var Types = []Type{
 		// Days are counted from here, on top of the state* fields of the
 		// children. Leave before it is only a record. "" counts everything.
 		{Name: "stateDate", Kind: String, Max: 10},
+		// The plan is settled until and including this day, so the days that are
+		// left are suggested after it. "" suggests them after the last leave.
+		{Name: "fixedUntil", Kind: String, Max: 10},
 	}},
 	// One of the two parents. Its id is made of the plan's and the number, so
 	// that nobody makes a third. They needn't be users.
