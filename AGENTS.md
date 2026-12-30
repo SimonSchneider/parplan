@@ -61,3 +61,7 @@ Decisions that aren't law:
 ## Before a pull request
 
 `make check test`, and `make e2e` for anything you can see. `make e2e-worker` too if you changed the server.
+
+## Merging
+
+Simon doesn't review code. Merge your own pull request once every check passes and nothing is left to fix or decide. Merging to `main` deploys the app, so stored plans must keep working. Then say what changed for the people who use it.
