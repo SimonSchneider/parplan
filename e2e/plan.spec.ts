@@ -93,6 +93,19 @@ test("a plan counts from what was used on a date", async ({ page }) => {
   await expect(page.locator(".tiles strong")).toHaveText(["87", "0", "393"]);
 });
 
+test("the days per year show what they're for", async ({ page }) => {
+  await newPlan(page);
+  await addPeriod(page, "Kim", "2027-01-04", "2027-08-31");
+  await page.getByRole("navigation").getByRole("link", { name: "Dagar" }).click();
+  // 480 - 240 in the plan - 96 that can be saved.
+  const split = page.locator(".split dl > div");
+  await expect(split).toHaveText([/^I planen240$/, /^Förslag före 4-årsdagen, januari 2031.*144$/, /^Förslag därefter, till januari 2039.*96$/]);
+  const year = (n: number) => page.locator(".years > li").filter({ hasText: new RegExp(`^${n}`) });
+  await expect(year(2027)).toContainText("Ada, i planen: 240");
+  await expect(year(2031)).toContainText("Ada fyller 4 i januari");
+  await expect(year(2035)).toContainText("Ada, förslag efter 4 år: 12");
+});
+
 test("days change in the calendar by tapping, by week and by dragging", async ({ page }) => {
   await newPlan(page);
   await addPeriod(page, "Kim", "2027-02-01", "2027-02-05", 5);
@@ -120,6 +133,8 @@ test("days change in the calendar by tapping, by week and by dragging", async ({
   await page.getByRole("dialog").getByRole("button", { name: "Återställ" }).click();
   await expect(day(/ 5 april/)).not.toHaveAccessibleName(/Robin/);
   await expect(day(/ 1 februari/)).toHaveAccessibleName(/Kim: semester/);
+  await page.getByRole("navigation").getByRole("link", { name: "Dagar" }).click();
+  await expect(page.getByRole("table", { name: "Semester per år" }).getByRole("row", { name: /april 2026 – mars 2027/ })).toContainText(/1.*0/);
 });
 
 test("the calendar tells work from being at home on the days without föräldrapenning", async ({ page }) => {

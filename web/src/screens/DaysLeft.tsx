@@ -1,8 +1,8 @@
 import { useState } from "preact/hooks";
-import { PARENTS, suggestYears, type Pool } from "../plan/calc.ts";
+import { genitive, PARENTS, suggestYears, vacationYears, type Child, type Pool, type SuggestedYear, type YearPart, type YearPartKind } from "../plan/calc.ts";
 import { addYears, isPlanYear, parseDate } from "../plan/dates.ts";
 import { goalsOf } from "../plan/model.ts";
-import { dailyRate, LAGSTA } from "../plan/rules.ts";
+import { dailyRate, LAGSTA, LAST_AGE, SAVE_UNTIL_AGE, saveable } from "../plan/rules.ts";
 import { useApp } from "../ui/context.tsx";
 import { count, formatNumber, Icon, NumberField, Sheet } from "../ui/widgets.tsx";
 import { CurrentState } from "./CurrentState.tsx";
@@ -29,28 +29,11 @@ export function DaysLeft({ plan }: { plan: PlanView }) {
       <div>
         <section>
           <h2>Dagar per år</h2>
-          <p class="hint lead">Det som är planerat, och ett förslag på hur resten kan spridas jämnt innan dagarna går ut.</p>
-          <ul class="legend">
-            <li>
-              <i class="dot planned" /> Planerat
-            </li>
-            <li>
-              <i class="dot suggested" /> Förslag
-            </li>
-          </ul>
-          <ul class="bars">
+          <p class="hint lead">Det som finns i planen, och ett förslag på hur resten kan spridas jämnt innan dagarna går ut.</p>
+          <Split years={years} plan={plan} />
+          <ul class="bars years">
             {years.map((y) => (
-              <li key={y.year} title={[`${y.planned} planerade`, ...y.sources.map((s) => `${s.child}, ${s.label}: ${s.days}`)].join("\n")}>
-                <span>{y.year}</span>
-                <div class="bar">
-                  <i class="planned" style={{ width: `${(y.planned / most) * 100}%` }} />
-                  <i class="suggested" style={{ width: `${(y.days / most) * 100}%` }} />
-                </div>
-                <strong>
-                  {y.planned + y.days}
-                  {y.fixed && <small> mål</small>}
-                </strong>
-              </li>
+              <Year key={y.year} year={y} most={most} plan={plan} />
             ))}
           </ul>
         </section>
@@ -88,9 +71,143 @@ export function DaysLeft({ plan }: { plan: PlanView }) {
             ))}
           </ul>
         </section>
+        <Vacation plan={plan} />
       </div>
       {adding && <GoalSheet plan={plan} onClose={() => setAdding(false)} />}
     </div>
+  );
+}
+
+function Vacation({ plan: { schedule, result, data } }: { plan: PlanView }) {
+  const years = vacationYears(schedule, result.months);
+  return (
+    <section>
+      <h2 id="vacation">Semester per år</h2>
+      <p class="hint lead">
+        {years.length > 0
+          ? "Semesterdagar i kalendern, utan helger och röda dagar. Åren går från april till mars. Semester tar inga föräldradagar."
+          : "Lägg in semester i kalendern, så ser ni här hur många semesterdagar det blir varje år."}
+      </p>
+      {years.length > 0 && (
+        <table class="numbers" aria-labelledby="vacation">
+          <thead>
+            <tr>
+              <td />
+              {PARENTS.map((p) => (
+                <th key={p}>
+                  <i class={`dot p${p}`} /> {data.parents[p].name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {years.map((y) => (
+              <tr key={y.year}>
+                <th>
+                  april {y.year} – mars {y.year + 1}
+                </th>
+                {PARENTS.map((p) => (
+                  <td key={p}>{y.vacation[p]}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+/** Each child has a color, by its place in the family. The fourth and on are gray, and named like the others. */
+const colorOf = (children: Child[], id: string): string => `c${Math.min(3, children.findIndex((c) => c.id === id))}`;
+const monthOf = (date: Date): string => date.toLocaleDateString("sv-SE", { month: "long", year: "numeric" });
+
+const KINDS: Record<YearPartKind, string> = { planned: "i planen", goal: "ert mål", before4: `förslag före ${SAVE_UNTIL_AGE} år`, saved: `förslag efter ${SAVE_UNTIL_AGE} år` };
+
+/** What the days of the years consist of, and why the suggestion puts them there. Also the legend. */
+function Split({ years, plan }: { years: SuggestedYear[]; plan: PlanView }) {
+  const { children } = plan.data;
+  const parts = years.flatMap((y) => y.parts);
+  const sum = (child: Child, kind: YearPartKind) => parts.reduce((n, p) => (p.child === child.id && p.kind === kind ? n + p.days : n), 0);
+  // While one child has days that can't be saved, the saved ones of the others wait.
+  const last = children
+    .filter((c) => sum(c, "before4") > 0)
+    .sort((a, b) => a.birthDate.localeCompare(b.birthDate))
+    .at(-1);
+  return (
+    <div class="split">
+      {children.map((c) => {
+        const born = parseDate(c.birthDate);
+        if (!born || !parts.some((p) => p.child === c.id)) return null;
+        const rows: { kind: YearPartKind; label: string; why?: string }[] = [
+          { kind: "planned", label: "I planen" },
+          { kind: "goal", label: "Era mål" },
+          { kind: "before4", label: `Förslag före 4-årsdagen, ${monthOf(addYears(born, SAVE_UNTIL_AGE))}`, why: `Högst ${saveable(c.births)} dagar får sparas längre än så.` },
+          {
+            kind: "saved",
+            label: `Förslag därefter, till ${monthOf(addYears(born, LAST_AGE))}`,
+            why: last && last.birthDate > c.birthDate ? `Väntar till ${genitive(last.name)} 4-årsdag, eftersom ${last.name} har dagar som måste tas ut före den.` : `Sprids jämnt tills ${c.name} fyller ${LAST_AGE}.`,
+          },
+        ];
+        return (
+          <div key={c.id}>
+            <h3>{c.name}</h3>
+            <dl>
+              {rows
+                .filter((r) => sum(c, r.kind) > 0)
+                .map((r) => (
+                  <div key={r.kind}>
+                    <dt>
+                      <i class={`dot part ${r.kind} ${colorOf(children, c.id)}`} />
+                      <span>
+                        {r.label}
+                        {r.why && <small>{r.why}</small>}
+                      </span>
+                    </dt>
+                    <dd>{sum(c, r.kind)}</dd>
+                  </div>
+                ))}
+            </dl>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Year({ year: y, most, plan }: { year: SuggestedYear; most: number; plan: PlanView }) {
+  const { children } = plan.data;
+  const nameOf = (id: string) => children.find((c) => c.id === id)!.name;
+  const look = (p: YearPart) => `part ${p.kind} ${colorOf(children, p.child)}`;
+  const birthdays = children.flatMap((c) => {
+    const born = parseDate(c.birthDate);
+    return [SAVE_UNTIL_AGE, LAST_AGE].filter((age) => born && born.getFullYear() + age === y.year).map((age) => `${c.name} fyller ${age} i ${born!.toLocaleDateString("sv-SE", { month: "long" })}`);
+  });
+  return (
+    <li>
+      <span>{y.year}</span>
+      <div>
+        <div class="bar" aria-hidden="true">
+          {y.parts.map((p) => (
+            <i key={`${p.child} ${p.kind}`} class={look(p)} title={`${nameOf(p.child)}, ${KINDS[p.kind]}: ${p.days}`} style={{ width: `${(p.days / most) * 100}%` }} />
+          ))}
+        </div>
+        <ul class="legend">
+          {y.parts.map((p) => (
+            <li key={`${p.child} ${p.kind}`}>
+              <i class={`dot ${look(p)}`} /> {nameOf(p.child)}, {KINDS[p.kind]}: {p.days}
+            </li>
+          ))}
+        </ul>
+        {birthdays.map((text) => (
+          <small key={text}>{text}</small>
+        ))}
+      </div>
+      <strong>
+        {y.planned + y.days}
+        {y.fixed && <small> mål</small>}
+      </strong>
+    </li>
   );
 }
 

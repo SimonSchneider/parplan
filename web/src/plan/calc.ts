@@ -562,33 +562,48 @@ export function yearStats(schedule: Schedule, year: number, months: Month[]): Ye
   };
 }
 
+/** The years with vacation, each from April until March, and those between them. */
+export function vacationYears(schedule: Schedule, months: Month[]): YearStats[] {
+  const dates = PARENTS.flatMap((pi) => [...schedule.plan.vacation[pi]]).flatMap((d) => parseDate(d) ?? []);
+  const years = dates.map((d) => addMonths(d, -3).getFullYear());
+  if (years.length === 0) return [];
+  const [first, last] = [Math.min(...years), Math.max(...years)];
+  const all = Array.from({ length: last - first + 1 }, (_, i) => yearStats(schedule, first + i, months));
+  // A holiday or weekend at the ends is no vacation.
+  const has = (y: YearStats) => y.vacation[0] + y.vacation[1] > 0;
+  return all.slice(all.findIndex(has) < 0 ? all.length : all.findIndex(has), all.findLastIndex(has) + 1);
+}
+
 // The days that are left, and how to spread them over the years to come
 
-interface Source {
+/**
+ * What some days of a year are: in the plan already, a goal, suggested because
+ * they can't be saved past the 4th birthday, or suggested from those that can.
+ */
+export type YearPartKind = "planned" | "goal" | "before4" | "saved";
+
+export interface YearPart {
+  /** The id of the child. */
   child: string;
+  kind: YearPartKind;
   days: number;
-  label: string;
 }
 
 interface Portion {
-  id: string;
   child: string;
   days: number;
   deadline: Date;
-  label: typeof BEFORE_4 | typeof BEFORE_12;
+  kind: "before4" | "saved";
   /** From when they may be used, if that's not right away. */
   from?: Date;
 }
-
-const BEFORE_4 = "före 4 år";
-const BEFORE_12 = "före 12 år";
 
 interface MonthSlot {
   year: number;
   start: Date;
   end: Date;
   days: number;
-  sources: Source[];
+  parts: YearPart[];
   /** Someone said how many days to take that year. */
   fixed: boolean;
 }
@@ -597,7 +612,8 @@ export interface SuggestedYear {
   year: number;
   /** Days to add, on top of what's planned. */
   days: number;
-  sources: Source[];
+  /** What's planned and what's added, by child. The planned ones come first. */
+  parts: YearPart[];
   /** Someone said how many days to take that year. */
   fixed: boolean;
   /** Days that the plan has already. */
@@ -620,30 +636,30 @@ export function suggestYears(schedule: Schedule, { pools, months }: Result, now 
     const left = pool.leftOn(toYMD(start));
     const later = Math.min(left, saveable(pool.child.births));
     if (start >= age12) continue;
-    if (left > later) portions.push({ id: pool.child.id, child: pool.child.name, days: left - later, deadline: age4, label: BEFORE_4 });
-    if (later > 0) portions.push({ id: pool.child.id, child: pool.child.name, days: later, deadline: age12, label: BEFORE_12, from: age4 });
+    if (left > later) portions.push({ child: pool.child.id, days: left - later, deadline: age4, kind: "before4" });
+    if (later > 0) portions.push({ child: pool.child.id, days: later, deadline: age12, kind: "saved", from: age4 });
   }
   if (portions.length === 0) return [];
   portions.sort((a, b) => a.deadline.getTime() - b.deadline.getTime());
 
-  const names = new Map(plan.children.map((c) => [c.id, c.name]));
-  const goals = plan.goals.filter((g) => names.has(g.child) && g.days > 0 && g.year >= start.getFullYear());
+  const ids = new Set(plan.children.map((c) => c.id));
+  const goals = plan.goals.filter((g) => ids.has(g.child) && g.days > 0 && g.year >= start.getFullYear());
   const years = [start.getFullYear(), portions.at(-1)!.deadline.getFullYear(), ...goals.map((g) => g.year), ...months.map((m) => m.year)];
   const [firstYear, lastYear] = [Math.min(...years), Math.max(...years)];
   const slots: MonthSlot[] = [];
   for (let year = start.getFullYear(); year <= lastYear; year++) {
     const inYear: MonthSlot[] = [];
-    for (let m = year === start.getFullYear() ? start.getMonth() : 0; m < 12; m++) inYear.push({ year, start: new Date(year, m, 1), end: new Date(year, m + 1, 0), days: 0, sources: [], fixed: false });
+    for (let m = year === start.getFullYear() ? start.getMonth() : 0; m < 12; m++) inYear.push({ year, start: new Date(year, m, 1), end: new Date(year, m + 1, 0), days: 0, parts: [], fixed: false });
     // Years with a goal get exactly that, and nothing more is suggested for them.
     for (const g of goals.filter((g) => g.year === year)) {
-      give(inYear[0]!, { child: names.get(g.child)!, days: g.days, label: "ert mål" });
+      give(inYear[0]!, { child: g.child, kind: "goal", days: g.days });
       for (const slot of inYear) slot.fixed = true;
     }
     slots.push(...inYear);
   }
-  for (const id of names.keys()) {
+  for (const id of ids) {
     let toDeduct = goals.reduce((sum, g) => (g.child === id ? sum + g.days : sum), 0);
-    for (const portion of portions.filter((p) => p.id === id)) {
+    for (const portion of portions.filter((p) => p.child === id)) {
       const deduct = Math.min(portion.days, toDeduct);
       portion.days -= deduct;
       toDeduct -= deduct;
@@ -654,27 +670,29 @@ export function suggestYears(schedule: Schedule, { pools, months }: Result, now 
   const out: SuggestedYear[] = [];
   for (let year = firstYear; year <= lastYear; year++) {
     const inYear = slots.filter((s) => s.year === year);
-    const planned = months.reduce((n, m) => (m.year === year ? n + m.parents[0].days + m.parents[1].days : n), 0);
+    const inPlan = months.filter((m) => m.year === year).flatMap((m) => PARENTS.flatMap((pi) => Object.entries(m.parents[pi].byChild)));
+    const parts = aggregate([...ids], [...inPlan.map(([child, d]): YearPart => ({ child, kind: "planned", days: d.sjuk + d.lagsta })), ...inYear.flatMap((s) => s.parts)]);
+    const planned = parts.reduce((n, p) => (p.kind === "planned" ? n + p.days : n), 0);
     const days = inYear.reduce((sum, s) => sum + s.days, 0);
-    if (days + planned > 0) out.push({ year, days, planned, sources: aggregate(inYear.flatMap((s) => s.sources)), fixed: inYear.some((s) => s.fixed) });
+    if (days + planned > 0) out.push({ year, days, planned, parts, fixed: inYear.some((s) => s.fixed) });
   }
   return out;
 }
 
-function give(slot: MonthSlot, source: Source): void {
-  if (source.days <= 0) return;
-  slot.days += source.days;
-  slot.sources.push(source);
+function give(slot: MonthSlot, part: YearPart): void {
+  if (part.days <= 0) return;
+  slot.days += part.days;
+  slot.parts.push(part);
 }
 
 function distribute(portions: Portion[], slots: MonthSlot[], start: Date, firstYear: number, lastYear: number): void {
   // Days that can wait until a child is 12 don't go where another child still has some that can't.
-  const latest4 = Math.max(0, ...portions.filter((p) => p.label === BEFORE_4).map((p) => p.deadline.getTime()));
+  const latest4 = Math.max(0, ...portions.filter((p) => p.kind === "before4").map((p) => p.deadline.getTime()));
   for (const portion of portions) {
     const from = portion.from && portion.from > start ? portion.from : start;
     const until = portion.deadline;
     const eligible = slots
-      .filter((s) => !s.fixed && !(portion.label === BEFORE_12 && s.start.getTime() <= latest4))
+      .filter((s) => !s.fixed && !(portion.kind === "saved" && s.start.getTime() <= latest4))
       .map((slot) => ({ slot, weight: daysBetween(slot.start > from ? slot.start : from, slot.end < until ? slot.end : until) }))
       .filter((x) => x.weight > 0);
     if (eligible.length === 0) continue;
@@ -698,13 +716,13 @@ function distribute(portions: Portion[], slots: MonthSlot[], start: Date, firstY
       for (const [i, year] of fullYears.entries()) {
         const inYear = full.filter((x) => x.slot.year === year);
         const perMonth = roundKeepingSum(inYear.map(() => rounded[i]! / inYear.length));
-        for (const [j, x] of inYear.entries()) give(x.slot, { child: portion.child, days: perMonth[j]!, label: portion.label });
+        for (const [j, x] of inYear.entries()) give(x.slot, { child: portion.child, days: perMonth[j]!, kind: portion.kind });
       }
     }
     const forPartial = portion.days - forFull;
     if (partial.length > 0 && forPartial > 0) {
       const amounts = roundKeepingSum(partial.map((x) => (forPartial * x.weight) / weigh(partial)));
-      for (const [i, x] of partial.entries()) give(x.slot, { child: portion.child, days: amounts[i]!, label: portion.label });
+      for (const [i, x] of partial.entries()) give(x.slot, { child: portion.child, days: amounts[i]!, kind: portion.kind });
     }
   }
 }
@@ -717,13 +735,15 @@ function roundKeepingSum(amounts: number[]): number[] {
   return out;
 }
 
-function aggregate(sources: Source[]): Source[] {
-  const out = new Map<string, Source>();
-  for (const s of sources) {
-    const key = `${s.child}|${s.label}`;
+/** One part for each kind and child, always in the same order. */
+function aggregate(children: string[], parts: YearPart[]): YearPart[] {
+  const kinds: YearPartKind[] = ["planned", "goal", "before4", "saved"];
+  const out = new Map<string, YearPart>();
+  for (const p of parts) {
+    const key = `${p.child}|${p.kind}`;
     const known = out.get(key);
-    if (known) known.days += s.days;
-    else out.set(key, { ...s });
+    if (known) known.days += p.days;
+    else out.set(key, { ...p });
   }
-  return [...out.values()];
+  return [...out.values()].sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || children.indexOf(a.child) - children.indexOf(b.child));
 }

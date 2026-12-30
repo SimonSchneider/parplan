@@ -2,7 +2,7 @@
 // what they and the law say. See web/src/plan/rules.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculate, PARENTS, Schedule, stateAt, suggestYears, topupMonthsAt, usualIncome, yearStats, type Child, type Period, type Pi, type PlanData, type Rest, type Result, type State } from "../src/plan/calc.ts";
+import { calculate, PARENTS, Schedule, stateAt, suggestYears, topupMonthsAt, usualIncome, vacationYears, yearStats, type Child, type Period, type Pi, type PlanData, type Rest, type Result, type State } from "../src/plan/calc.ts";
 import { addDays, holidays, isoWeek, parseDate, toYMD, weekRows } from "../src/plan/dates.ts";
 import { dailyRate, daysFor, maxSgi, saveable } from "../src/plan/rules.ts";
 import { tableNumber, taxOn, type TaxTable } from "../src/plan/tax.ts";
@@ -216,10 +216,24 @@ test("the days that are left are spread over the years, and goals are kept", () 
   const schedule = new Schedule(p);
   const years = suggestYears(schedule, calculate(p, schedule), new Date(2026, 11, 29));
   assert.equal(years.reduce((n, y) => n + y.days + y.planned, 0), 480);
-  assert.deepEqual(years.find((y) => y.year === 2029), { year: 2029, days: 25, planned: 0, fixed: true, sources: [{ child: "Ada", days: 25, label: "ert mål" }] });
+  assert.deepEqual(years.find((y) => y.year === 2029), { year: 2029, days: 25, planned: 0, fixed: true, parts: [{ child: "ada", kind: "goal", days: 25 }] });
   const later = years.filter((y) => y.year > 2031).reduce((n, y) => n + y.days, 0);
   assert.ok(later <= 96 && later > 0);
   assert.ok(years.at(-1)!.year >= 2038);
+});
+
+test("a year's days say which child they're for and why they're there", () => {
+  const bo: Child = { ...ada, id: "bo", name: "Bo", birthDate: "2029-01-04" };
+  const p = plan({ children: [ada, bo], periods: [period(0, "2027-01-04", "2027-07-02"), period(1, "2029-01-04", "2029-07-02", 7, "bo")] }); // 180 days each
+  const schedule = new Schedule(p);
+  const years = suggestYears(schedule, calculate(p, schedule), new Date(2026, 11, 29));
+  const sum = (child: string, kind: string) => years.flatMap((y) => y.parts).reduce((n, x) => (x.child === child && x.kind === kind ? n + x.days : n), 0);
+  // 480 - 180 - 96 can't be saved.
+  for (const child of ["ada", "bo"]) assert.deepEqual(["planned", "before4", "saved"].map((k) => sum(child, k)), [180, 204, 96]);
+  for (const y of years) assert.equal(y.parts.reduce((n, x) => n + x.days, 0), y.planned + y.days);
+  const saved = years.filter((y) => y.parts.some((x) => x.kind === "saved"));
+  assert.equal(saved[0]!.year, 2033); // Bo's 4th birthday is in January
+  assert.deepEqual(saved[0]!.parts.map((x) => x.child), ["ada", "bo"]);
 });
 
 test("vacation is counted from April until March, without weekends and holidays", () => {
@@ -227,6 +241,14 @@ test("vacation is counted from April until March, without weekends and holidays"
   const schedule = new Schedule(plan({ vacation: [vacation, new Set()] }));
   assert.equal(yearStats(schedule, 2026, []).vacation[0], 2); // 30 and 31 March
   assert.equal(yearStats(schedule, 2027, []).vacation[0], 2 + 4);
+});
+
+test("vacation is shown for every year from the first to the last", () => {
+  // Midsummer's Eve is 25 June 2027, and 19 April 2030 is Good Friday, so nothing counts in that year.
+  const p = plan({ vacation: [new Set(["2027-03-31", "2030-04-19"]), new Set([...range("2027-06-21", 7), "2029-07-02"])] });
+  assert.deepEqual(vacationYears(new Schedule(p), []).map((y) => [y.year, ...y.vacation]), [[2026, 1, 0], [2027, 0, 4], [2028, 0, 0], [2029, 0, 1]]);
+  assert.deepEqual(vacationYears(new Schedule(plan()), []), []);
+  assert.deepEqual(vacationYears(new Schedule(plan({ vacation: [new Set(["2027-07-03"]), new Set()] })), []), []); // a Saturday
 });
 
 test("Swedish holidays and weeks", () => {
