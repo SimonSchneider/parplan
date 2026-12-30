@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { both, genitive, PARENTS, Schedule, type Issue, type PlanData } from "../plan/calc.ts";
+import { both, genitive, PARENTS, Schedule, swedishDate, type Issue, type PlanData } from "../plan/calc.ts";
 import { addDays, addMonths, addYears, daysBetween, monthName, parseDate, toYMD } from "../plan/dates.ts";
 import { asPi, childrenOf, hasOwnLeave, periodsOf, type PeriodFields } from "../plan/model.ts";
 import type { Row } from "../sync/store.ts";
@@ -14,7 +14,24 @@ export function Overview({ plan }: { plan: PlanView }) {
   const { store, row, data, result } = plan;
   const periods = periodsOf(store, row.id);
   const names = new Map(data.children.map((c) => [c.id, c.name]));
-  const planned = both((pi) => result.months.reduce((n, m) => n + m.parents[pi].days, 0));
+  const { from } = data;
+  const planned = both((pi) => result.pools.reduce((n, p) => n + p.planned(pi), 0));
+  const past = periods.filter((p) => from && parseDate(p.end) && p.end < from);
+  const card = (p: Row<"rule">) => {
+    const pi = asPi(p.parent);
+    return (
+      <li key={p.id}>
+        <button type="button" class={`card period p${pi}`} disabled={!plan.canEdit} onClick={() => setEditing(p)}>
+          <strong>
+            {data.parents[pi].name}
+            {names.has(p.child ?? "") ? ` med ${names.get(p.child!)}` : " – välj barn"}
+          </strong>
+          <span>{dates(p.start, p.end)}</span>
+          <span>{perWeek(p.daysPerWeek ?? 7)}</span>
+        </button>
+      </li>
+    );
+  };
   const left = result.pools.reduce((n, p) => n + p.left(), 0);
   return (
     <div class="columns overview">
@@ -26,7 +43,7 @@ export function Overview({ plan }: { plan: PlanView }) {
                 <i class={`dot p${pi}`} /> {data.parents[pi].name}
               </span>
               <strong>{planned[pi]}</strong>
-              <small>dagar</small>
+              <small>dagar{from && ` från ${swedishDate(from)}`}</small>
             </li>
           ))}
           <li>
@@ -59,22 +76,19 @@ export function Overview({ plan }: { plan: PlanView }) {
             </div>
           )}
           <ul class="cards">
-            {periods.map((p) => {
-              const pi = asPi(p.parent);
-              return (
-                <li key={p.id}>
-                  <button type="button" class={`card period p${pi}`} disabled={!plan.canEdit} onClick={() => setEditing(p)}>
-                    <strong>
-                      {data.parents[pi].name}
-                      {names.has(p.child ?? "") ? ` med ${names.get(p.child!)}` : " – välj barn"}
-                    </strong>
-                    <span>{dates(p.start, p.end)}</span>
-                    <span>{perWeek(p.daysPerWeek ?? 7)}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {periods.filter((p) => !past.includes(p)).map(card)}
           </ul>
+          {past.length > 0 && (
+            <details>
+              <summary>
+                {count(past.length, "period", "perioder")} före {swedishDate(from!)}
+              </summary>
+              <p class="hint">
+                Bara till för minnet. De räknas inte, eftersom planen utgår från <Link href={`/plans/${row.id}/days`}>nuläget</Link>.
+              </p>
+              <ul class="cards">{past.map(card)}</ul>
+            </details>
+          )}
           {hasOwnLeave(store, row.id) && (
             <p class="hint">
               Enstaka dagar är också ändrade i <Link href={`/plans/${row.id}/calendar`}>kalendern</Link>.
@@ -152,6 +166,7 @@ function Timeline({ plan }: { plan: PlanView }) {
   const start = new Date(first.year, first.month - 1, 1);
   const end = new Date(last.year, last.month, 1);
   const total = daysBetween(start, end) - 1;
+  const from = parseDate(data.from);
   const at = (d: Date) => ((daysBetween(start, d) - 1) / total) * 100;
   const months = result.months.length;
   const every = months > 48 ? 12 : months > 24 ? 6 : months > 10 ? 3 : 1;
@@ -179,6 +194,7 @@ function Timeline({ plan }: { plan: PlanView }) {
               {runs([...data.vacation[pi]].sort(), 2).map((r) => (
                 <i key={`v${+r.from}`} class={`p${pi} vacation`} role="img" aria-label={`Semester ${text(r)}`} title={`${data.parents[pi].name}, semester ${text(r)}`} style={{ left: `${at(r.from)}%`, width: `${at(addDays(r.to, 1)) - at(r.from)}%` }} />
               ))}
+              {from && from > start && <span class="before" style={{ width: `${Math.min(100, at(from))}%` }} />}
             </div>
           </div>
         ))}
@@ -193,6 +209,7 @@ function Timeline({ plan }: { plan: PlanView }) {
             ))}
           </div>
         </div>
+        {from && from > start && <p class="hint">Räknas från {swedishDate(data.from!)}. Det som är blekt är bara till för minnet.</p>}
         {marks.length > 0 && (
           <figcaption>
             {marks
@@ -300,10 +317,12 @@ function PeriodSheet({ plan, period, onClose }: { plan: PlanView; period: Row<"r
 
 /** Continues where the last period ends, with the other parent. */
 function suggestion({ store, row, data }: PlanView): PeriodFields {
+  const counted = parseDate(data.from);
   const last = periodsOf(store, row.id).at(-1);
   const child = data.children.find((c) => c.id === last?.child) ?? data.children[0];
   const ended = parseDate(last?.end);
-  const from = ended ? addDays(ended, 1) : parseDate(child?.birthDate);
+  const next = ended ? addDays(ended, 1) : parseDate(child?.birthDate);
+  const from = counted && !(next && next > counted) ? counted : next;
   return {
     parent: last ? (asPi(last.parent) === 0 ? 1 : 0) : 0,
     child: child?.id ?? null,

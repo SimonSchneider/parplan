@@ -3,6 +3,7 @@
 export interface Types {
   plan: {
     name: string;
+    stateDate: string;
   };
   parent: {
     parent: number | null;
@@ -21,6 +22,12 @@ export interface Types {
     usedLagsta0: number | null;
     usedSjuk1: number | null;
     usedLagsta1: number | null;
+    stateSjuk0: number | null;
+    stateLagsta0: number | null;
+    stateSjuk1: number | null;
+    stateLagsta1: number | null;
+    stateDouble: number | null;
+    stateSince4: number | null;
     createdAt: number | null;
   };
   topup: {
@@ -58,9 +65,9 @@ export type RootTypeName = | "plan";
 
 /** Values of fields that were never written, or were set to null. */
 export const defaults: { [T in TypeName]: Types[T] } = {
-  plan: { name: "" },
+  plan: { name: "", stateDate: "" },
   parent: { parent: null, name: "", salary: null, kommun: "", forsamling: "", churchTax: false },
-  child: { name: "", birthDate: "", births: null, preschoolDate: "", usedSjuk0: null, usedLagsta0: null, usedSjuk1: null, usedLagsta1: null, createdAt: null },
+  child: { name: "", birthDate: "", births: null, preschoolDate: "", usedSjuk0: null, usedLagsta0: null, usedSjuk1: null, usedLagsta1: null, stateSjuk0: null, stateLagsta0: null, stateSjuk1: null, stateLagsta1: null, stateDouble: null, stateSince4: null, createdAt: null },
   topup: { parent: null, child: null, pct: null, months: null, createdAt: null },
   rule: { parent: null, child: null, start: "", end: "", daysPerWeek: null, createdAt: null },
   yearGoal: { child: null, year: null, days: null, createdAt: null },
@@ -69,7 +76,7 @@ export const defaults: { [T in TypeName]: Types[T] } = {
 
 /** Longest value the server accepts, for use as an input's maxLength. */
 export const maxLength = {
-  plan: { name: 100 },
+  plan: { name: 100, stateDate: 10 },
   parent: { name: 100, kommun: 100, forsamling: 100 },
   child: { name: 100, birthDate: 10, preschoolDate: 10 },
   topup: { },

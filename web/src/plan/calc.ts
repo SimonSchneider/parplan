@@ -15,6 +15,15 @@ export interface Days {
   lagsta: number;
 }
 
+/** What was used of a child's days at some point. */
+export interface State {
+  used: Both<Days>;
+  /** How many days both parents took at once. */
+  double: number;
+  /** How many days they took from the fourth birthday on, together. */
+  since4: number;
+}
+
 export interface Child {
   id: string;
   name: string;
@@ -24,6 +33,8 @@ export interface Child {
   births: number;
   /** Days that each parent used before this plan. */
   used: Both<Days>;
+  /** What was used when the plan starts to count, if it has a date for that. */
+  state?: State;
 }
 
 export interface Parent {
@@ -43,6 +54,8 @@ export interface Period {
 }
 
 export interface PlanData {
+  /** The first day that counts, on top of each child's state. What's before is only a record. */
+  from?: string | undefined;
   children: Child[];
   parents: Both<Parent>;
   periods: Period[];
@@ -124,7 +137,11 @@ export class Pool {
   readonly reserved: number;
   /** Everything that each parent used, also before this plan. */
   readonly used: Both<Days>;
+  /** What was used before the first day that counts. */
+  readonly start: Both<Days>;
   doubleDays = 0;
+  /** Days used from the fourth birthday on. */
+  private since4 = 0;
   /** Of what each parent used on sjukpenningnivå, how much was on double days, which can't be the reserved ones. */
   private readonly double: Both<number> = [0, 0];
   private readonly from: string;
@@ -136,10 +153,13 @@ export class Pool {
   /** The same without that limit. */
   private leftAt4: number | undefined;
 
-  constructor(child: Child) {
+  /** Counts from a date and the child's state then, or without a date from the start of the plan. */
+  constructor(child: Child, from?: string) {
     this.child = child;
     this.total = daysFor(child.births);
-    this.used = both((pi) => ({ ...child.used[pi] }));
+    const none = { sjuk: 0, lagsta: 0 };
+    this.start = from ? (child.state?.used ?? [none, none]) : child.used;
+    this.used = both((pi) => ({ ...this.start[pi] }));
     const born = parseDate(child.birthDate);
     this.reserved = reservedFor(born?.getFullYear() ?? 9999);
     const at = (d: Date | undefined, otherwise: string) => (d ? toYMD(d) : otherwise);
@@ -147,6 +167,26 @@ export class Pool {
     this.age4 = at(born && addYears(born, SAVE_UNTIL_AGE), "9999");
     this.age12 = at(born && addYears(born, LAST_AGE), "9999");
     this.doubleUntil = at(born && addMonths(born, DOUBLE_UNTIL_MONTHS), "9999");
+    if (!from || !child.state) return;
+    if (child.births <= 1) {
+      this.doubleDays = child.state.double;
+      this.double = both((pi) => Math.min(this.doubleDays, this.used[pi].sjuk));
+    }
+    if (from > this.age4) {
+      // Some days may have been lost on the birthday, which the days used don't show.
+      this.since4 = child.state.since4;
+      this.leftAt4 = this.left() + this.since4;
+      this.savedLeft = Math.max(0, Math.min(this.leftAt4, saveable(child.births)) - this.since4);
+    }
+  }
+
+  get state(): State {
+    return { used: both((pi) => ({ ...this.used[pi] })), double: this.doubleDays, since4: this.since4 };
+  }
+
+  /** Days that the plan adds to what was used. */
+  planned(pi: Pi): number {
+    return this.used[pi].sjuk + this.used[pi].lagsta - this.start[pi].sjuk - this.start[pi].lagsta;
   }
 
   usedOn(level: keyof Days): number {
@@ -202,7 +242,10 @@ export class Pool {
     if (level === "sjuk" || level === "lagsta") {
       this.used[pi][level]++;
       if (asDouble && level === "sjuk") this.double[pi]++;
-      if (this.savedLeft !== undefined) this.savedLeft--;
+      if (this.savedLeft !== undefined) {
+        this.savedLeft--;
+        this.since4++;
+      }
     }
     return level;
   }
@@ -212,6 +255,31 @@ export class Pool {
     if (this.lagstaLeft() > 0) return this.usedOn("sjuk") >= SJUK_FIRST ? "lagsta" : "level";
     return this.reservedLeft(0) + this.reservedLeft(1) > 0 ? "reserved" : "spent";
   }
+}
+
+type Pools = Map<string, Pool>;
+
+/** Uses a day of each parent who is on leave. */
+function takeDay(schedule: Schedule, pools: Pools, date: string): Both<{ pool: Pool; got: keyof Days | Refusal } | undefined> {
+  const on = both((pi) => schedule.onLeave(pi, date));
+  let together = on[0] === on[1];
+  return both((pi) => {
+    const pool = pools.get(on[pi] ?? "");
+    if (!pool) return undefined;
+    const got = pool.take(pi, date, together);
+    if (got !== "sjuk" && got !== "lagsta") together = false; // the other one is alone then
+    return { pool, got };
+  });
+}
+
+/** What the plan says is used of each child's days before a date. */
+export function stateAt(plan: PlanData, date: string): Map<string, State> {
+  // Going back past where the count starts, only the records are left to go by.
+  const from = plan.from && plan.from <= date ? plan.from : undefined;
+  const pools: Pools = new Map(plan.children.map((c) => [c.id, new Pool(c, from)]));
+  const schedule = new Schedule(plan);
+  for (const day of [...new Set([...schedule.days[0], ...schedule.days[1]])].sort()) if (day >= (from ?? "") && day < date) takeDay(schedule, pools, day);
+  return new Map([...pools].map(([id, pool]) => [id, pool.state]));
 }
 
 export interface ParentMonth {
@@ -248,7 +316,10 @@ export interface Result {
 }
 
 export function calculate(plan: PlanData, schedule = new Schedule(plan)): Result {
-  const pools = new Map(plan.children.map((c) => [c.id, new Pool(c)]));
+  const { from } = plan;
+  const pools: Pools = new Map(plan.children.map((c) => [c.id, new Pool(c, from)]));
+  // What's before the first day that counts has a count of its own, just for the income then.
+  const records: Pools = new Map(from ? plan.children.map((c) => [c.id, new Pool(c)]) : []);
   const refused = new Map<string, { pi: Pi; pool: Pool; why: Refusal; dates: string[] }>();
   const months: Month[] = [];
   const topupMonths: Both<Record<string, number>> = [{}, {}];
@@ -263,21 +334,20 @@ export function calculate(plan: PlanData, schedule = new Schedule(plan)): Result
       let allWorkdays = 0;
       for (let d = start; d < next; d = addDays(d, 1)) {
         const date = toYMD(d);
-        const on = both((pi) => schedule.onLeave(pi, date));
-        let together = on[0] === on[1];
+        const past = from !== undefined && date < from;
+        const taken = takeDay(schedule, past ? records : pools, date);
         if (isWeekday(d)) allWorkdays++;
         for (const pi of PARENTS) {
-          const id = on[pi];
-          if (isWeekday(d) && !id && !schedule.atHome(pi, date)) workdays[pi]++;
-          const pool = id && pools.get(id);
-          if (!pool) continue;
-          const got = pool.take(pi, date, together);
+          if (isWeekday(d) && !schedule.onLeave(pi, date) && !schedule.atHome(pi, date)) workdays[pi]++;
+          if (!taken[pi]) continue;
+          const { pool, got } = taken[pi];
+          const id = pool.child.id;
           if (got === "sjuk" || got === "lagsta") {
             (byChild[pi][id] ??= { sjuk: 0, lagsta: 0 })[got]++;
             continue;
           }
-          together = false; // the other one is alone then
           unpaid[pi]++;
+          if (past) continue;
           const key = `${id}|${pi}|${got}`;
           const known = refused.get(key);
           if (known) known.dates.push(date);
@@ -313,7 +383,7 @@ export function usualIncome(parent: Parent): { gross: number; net: number | unde
 
 // Checking the rules
 
-const swedishDate = (date: string): string => parseDate(date)?.toLocaleDateString("sv-SE", { day: "numeric", month: "short", year: "numeric" }) ?? date;
+export const swedishDate = (date: string): string => parseDate(date)?.toLocaleDateString("sv-SE", { day: "numeric", month: "short", year: "numeric" }) ?? date;
 export const genitive = (name: string): string => (/[sxz]$/i.test(name) ? name : `${name}s`);
 const nDays = (n: number): string => (n === 1 ? "1 dag" : `${n} dagar`);
 
@@ -335,7 +405,7 @@ function findIssues(schedule: Schedule, pools: Pool[], refused: { pi: Pi; pool: 
     issues.push({ type: "error", title, text });
   }
   for (const pool of pools) {
-    if (pool.usedOn("sjuk") > pool.total.sjuk || pool.usedOn("lagsta") > pool.total.lagsta || PARENTS.some((pi) => pool.child.used[pi].sjuk > pool.total.sjuk - pool.reserved)) {
+    if (pool.usedOn("sjuk") > pool.total.sjuk || pool.usedOn("lagsta") > pool.total.lagsta || PARENTS.some((pi) => pool.start[pi].sjuk > pool.total.sjuk - pool.reserved)) {
       issues.push({ type: "error", title: `Fler använda dagar än ${pool.child.name} har`, text: `Kontrollera hur många dagar ni har angett som redan använda. En förälder kan ta ut högst ${pool.total.sjuk - pool.reserved} dagar på sjukpenningnivå.` });
     }
   }
@@ -362,7 +432,7 @@ function freeDays(schedule: Schedule, pi: Pi): Issue[] {
   const wrong: string[] = [];
   for (const date of schedule.days[pi]) {
     const day = parseDate(date);
-    if (!day || !isFree(day)) continue;
+    if (!day || !isFree(day) || date < (schedule.plan.from ?? "")) continue;
     let before = addDays(day, -1);
     let after = addDays(day, 1);
     let length = 1;
@@ -387,6 +457,7 @@ function shortWeeks(schedule: Schedule, pi: Pi): Issue[] {
   const byId = new Map(children.map((c) => [c.id, c]));
   const weeks = new Map<string, { monday: Date; child: Child; missing: boolean }>();
   for (const date of schedule.days[pi]) {
+    if (date < (schedule.plan.from ?? "")) continue;
     const child = byId.get(schedule.onLeave(pi, date)!);
     const born = parseDate(child?.birthDate);
     const day = parseDate(date);
@@ -481,8 +552,8 @@ export interface SuggestedYear {
 export function suggestYears(schedule: Schedule, { pools, months }: Result, now = new Date()): SuggestedYear[] {
   const { plan } = schedule;
   let start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  for (const pi of PARENTS) {
-    const last = parseDate(schedule.days[pi].at(-1));
+  for (const date of [plan.from, ...PARENTS.map((pi) => schedule.days[pi].at(-1))]) {
+    const last = parseDate(date);
     if (last && last > start) start = last;
   }
   const portions: Portion[] = [];

@@ -1,8 +1,8 @@
 // The plan as entities in the store, and what people can do with it.
 import { defaults, type Types } from "../schema.gen.ts";
 import type { Row, Store } from "../sync/store.ts";
-import type { Child, Parent, Pi, PlanData, Schedule } from "./calc.ts";
-import { isPlanYear } from "./dates.ts";
+import type { Child, Parent, Pi, PlanData, Schedule, State } from "./calc.ts";
+import { isPlanYear, parseDate } from "./dates.ts";
 import type { TaxTable } from "./tax.ts";
 
 export type ParentRow = Types["parent"] & { index: Pi };
@@ -64,6 +64,14 @@ export function planData(store: Store, plan: string, taxTable: (parent: ParentRo
         { sjuk: c.usedSjuk0 ?? 0, lagsta: c.usedLagsta0 ?? 0 },
         { sjuk: c.usedSjuk1 ?? 0, lagsta: c.usedLagsta1 ?? 0 },
       ],
+      state: {
+        used: [
+          { sjuk: c.stateSjuk0 ?? 0, lagsta: c.stateLagsta0 ?? 0 },
+          { sjuk: c.stateSjuk1 ?? 0, lagsta: c.stateLagsta1 ?? 0 },
+        ],
+        double: c.stateDouble ?? 0,
+        since4: c.stateSince4 ?? 0,
+      },
     }),
   );
   const known = new Set(children.map((c) => c.id));
@@ -72,7 +80,9 @@ export function planData(store: Store, plan: string, taxTable: (parent: ParentRo
     const topups = topupsOf(store, plan, pi).map((t) => ({ child: t.child ?? "", pct: t.pct ?? 0, months: t.months ?? 0 }));
     return { name: row.name, salary: row.salary ?? 0, topups, taxTable: taxTable(row) };
   };
+  const from = store.get("plan", plan)?.stateDate;
   const data: PlanData = {
+    from: parseDate(from) && from,
     children,
     parents: [parent(0), parent(1)],
     periods: periodsOf(store, plan).map((r) => ({ parent: asPi(r.parent), child: r.child ?? "", start: r.start, end: r.end, daysPerWeek: r.daysPerWeek ?? 7 })),
@@ -88,6 +98,22 @@ export function planData(store: Store, plan: string, taxTable: (parent: ParentRo
     else if (known.has(d.leave)) data.leave[pi].set(d.date, d.leave);
   }
   return data;
+}
+
+/** Counts the days from a date on, with what was used of each child's days before it. */
+export function saveState(store: Store, plan: string, date: string, states: Map<string, State>): void {
+  store.batch(() => {
+    for (const child of childrenOf(store, plan)) {
+      const state = states.get(child.id);
+      if (!state) continue;
+      const [a, b] = state.used;
+      const fields = { stateSjuk0: a.sjuk, stateLagsta0: a.lagsta, stateSjuk1: b.sjuk, stateLagsta1: b.lagsta, stateDouble: state.double, stateSince4: state.since4 };
+      const changed = Object.fromEntries(Object.entries(fields).filter(([name, value]) => (child[name as keyof typeof fields] ?? 0) !== value));
+      if (Object.keys(changed).length > 0) store.update(child, changed);
+    }
+    const row = store.get("plan", plan)!;
+    if (row.stateDate !== date) store.update(row, { stateDate: date });
+  });
 }
 
 /** For a day without leave, although a period says so. */

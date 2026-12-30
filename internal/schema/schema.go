@@ -69,6 +69,9 @@ var Types = []Type{
 	// web/src/plan/model.ts reads and writes it.
 	{Name: "plan", Root: true, Fields: []Field{
 		{Name: "name", Kind: String, Max: 100},
+		// Days are counted from here, on top of the state* fields of the
+		// children. Leave before it is only a record. "" counts everything.
+		{Name: "stateDate", Kind: String, Max: 10},
 	}},
 	// One of the two parents. Its id is made of the plan's and the number, so
 	// that nobody makes a third. They needn't be users.
@@ -90,6 +93,14 @@ var Types = []Type{
 		{Name: "usedLagsta0", Kind: Number},
 		{Name: "usedSjuk1", Kind: Number},
 		{Name: "usedLagsta1", Kind: Number},
+		// All days that each parent took before the plan's stateDate. They
+		// replace the used* fields when there is such a date.
+		{Name: "stateSjuk0", Kind: Number},
+		{Name: "stateLagsta0", Kind: Number},
+		{Name: "stateSjuk1", Kind: Number},
+		{Name: "stateLagsta1", Kind: Number},
+		{Name: "stateDouble", Kind: Number}, // of them, days that both took at once
+		{Name: "stateSince4", Kind: Number}, // of them, days since the fourth birthday
 		{Name: "createdAt", Kind: Number},
 	}},
 	// What an employer pays on top during leave.
