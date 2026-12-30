@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { loginUrl } from "../api.ts";
 import { useApp, useStore, type Toast } from "./context.tsx";
+import { useOutdated } from "../updates.ts";
 import { useDragToClose } from "./dismiss.ts";
 import { Link } from "./router.tsx";
 
@@ -37,11 +38,20 @@ function SyncBanner() {
   const { status } = useApp();
   const store = useStore();
   const waiting = store.unsyncedCount;
+  const outdated = useOutdated();
   if (store.saveFailed) {
     return (
       <p class="banner" role="alert">
         <span>Ändringar är inte sparade. Ha fliken öppen tills de är det.</span>
         <button type="button" onClick={() => void store.retrySave()}>Försök igen</button>
+      </p>
+    );
+  }
+  if (outdated) {
+    return (
+      <p class="banner" role="status">
+        <span>Det finns en ny version av Parplan.</span>
+        <button type="button" onClick={() => void store.saved().then(() => location.reload(), () => {})}>Uppdatera</button>
       </p>
     );
   }
