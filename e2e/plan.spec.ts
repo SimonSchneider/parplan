@@ -166,3 +166,28 @@ test("a link from the old planner can be opened", async ({ page }) => {
   await expect(page).toHaveURL(/\/plans\/[^/#]+$/);
   await expect(page.getByRole("button", { name: /^Kim med Ada/ })).toBeVisible();
 });
+
+test("a new version loads by itself, or is offered to someone who is busy", async ({ page }) => {
+  await newPlan(page);
+  await synced(page, 4);
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  // The first visit gets its copy late. From now on, the app runs from it.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Ledighet med Ada" })).toBeVisible();
+  // Another address for the service worker is a new one for the browser, as after a deploy.
+  const deploy = (version: string) => page.evaluate((v) => void navigator.serviceWorker.register(`/sw.js?${v}`), version);
+  const mark = () => page.evaluate(() => void document.body.setAttribute("data-old", ""));
+  const old = page.locator("body[data-old]");
+
+  await mark();
+  await page.getByRole("heading", { name: "Ledighet med Ada" }).click();
+  await deploy("2");
+  await page.getByRole("button", { name: "Uppdatera" }).click();
+  await expect(old).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Ledighet med Ada" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Uppdatera" })).toBeHidden();
+
+  await mark();
+  await deploy("3");
+  await expect(old).toHaveCount(0);
+});

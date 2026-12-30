@@ -56,6 +56,7 @@ Decisions that aren't law:
 - Every screen works on a phone and with a mouse, in light and dark.
 - Each parent has a color (`--p0`, `--p1`), checked for color blindness. Always name them next to it.
 - Deleting something small offers "Ångra". Ask first only when it can't be undone.
+- The app is served from its own copy, so a new version comes in the background (`updates.ts`). An untouched screen loads it by itself, and otherwise a banner offers it.
 - Dates are local days, `YYYY-MM-DD`. Don't use `toISOString` for them.
 
 ## Before a pull request
